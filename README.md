@@ -1,0 +1,71 @@
+# Voxora Core
+
+把本地视频、音频文件或 PCM 片段翻译成带时间轴的字幕。首次准备依赖和模型后可断网运行。命令行可单独使用，也为 [Voxora Pot](https://github.com/nikumatane/voxora-pot) 和 [Voxora Live](https://github.com/nikumatane/voxora-live) 提供 Python 接口。
+
+**0.1.0 预览版**已在 Apple Silicon 上用合成的英、日语音频和含有长静音的 MP4 跑通中文翻译。文件模式适用于播放前生成字幕。实时应用和播放器适配在各自仓库维护。
+
+## 快速开始
+
+使用 Python 3.12 和 [uv](https://docs.astral.sh/uv/)。从源码安装时，llama-cpp-python 可能需要本地 C++ 工具链。macOS 使用 Xcode Command Line Tools，Windows 使用带 C++ 桌面开发组件的 Visual Studio Build Tools。
+
+```sh
+git clone https://github.com/nikumatane/voxora-core.git
+cd voxora-core
+uv venv --python 3.12
+source .venv/bin/activate
+uv pip install -e '.[inference]'
+python tools/fetch_models.py
+voxora-core translate movie.mkv --source ja --target zh --bilingual \
+  --asr models/whisper-small --mt models/Hy-MT3-1.8B-Q4_K_M.gguf
+```
+
+Windows PowerShell 用 `.\.venv\Scripts\Activate.ps1` 激活环境，并将最后一条命令写在一行。可使用 `python tools/fetch_models.py --host modelscope` 从 ModelScope 获取同一组文件。首次下载约 1.84 GB，逐个校验 SHA-256。已有文件校验失败时，脚本停止并报告文件名。
+
+输出为 UTF-8 的 `movie.zh.bilingual.srt`。省略 `--bilingual` 只保留译文。用 `-o movie.srt` 指定输出位置。命令拒绝覆盖已有文件。全静音输入可能得到空文件，完成时显示字幕条数。
+
+### 重用模型
+
+可以在同一终端设置路径，三个项目都支持这两个变量。请从 Core 仓库目录运行下面两行。
+
+```sh
+export VOXORA_ASR="$PWD/models/whisper-small"
+export VOXORA_MT="$PWD/models/Hy-MT3-1.8B-Q4_K_M.gguf"
+```
+
+| 选项 | 用途 |
+| --- | --- |
+| `--source auto` | 默认对每个片段检测语言。已知语种建议固定为 `ja`、`en` 等 Whisper 语言代码，尤其是短句 |
+| `--target zh` | 默认简体中文。可选 `en`、`ja`、`ko`，尚未完整验证所有组合 |
+| `--asr-device cpu` | 识别默认 CPU INT8。已配置兼容 CUDA 和 cuDNN 的 NVIDIA 机器可试 `cuda` 和 FP16 |
+| `--mt-gpu-layers -1` | 尝试将翻译模型放到可用的 GPU。设为 0 请求 CPU 推理。加速能力取决于 llama.cpp 编译选项和系统设备权限 |
+
+### Python
+
+```python
+from voxora_core import Pipeline, write_srt
+
+session = Pipeline(
+    "models/whisper-small", "models/Hy-MT3-1.8B-Q4_K_M.gguf", source="ja", target="zh"
+)
+write_srt(session.transcribe("movie.mp4"), "movie.srt", bilingual=True)
+```
+
+`session.transcribe_pcm(pcm, offset_ms)` 接收 16 kHz 单声道、有符号 16 位小端 PCM 字节。传入整段短句和首个样本的毫秒位置。两个入口都依次返回 `Cue(start_ms, end_ms, source_text, target_text)`。同一会话复用模型，顺序调用。
+
+## 处理流程与边界
+
+1. PyAV 解码本地媒体的首条音轨。根据媒体显示时间分段，缓冲约 24 秒，优先在尾部 4 秒内音量较低处切开。长句仍可能被切断。
+2. faster-whisper 做语音活动检测和识别，保留时间偏移。时间戳为模型估计值。多音轨选择、跳转调度和字幕缓存尚未实现。
+3. Hy-MT3 通过本机 llama.cpp 逐段翻译，源语言与目标语言相同时复用原文。尚未跨句统一术语或结合画面校对。建议检查人名、数字和专业名词。
+
+模型路径只接受本地文件。本仓库不包含模型权重。使用前请阅读 [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) 和 [Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) 各自的使用条款。PyPI 上的同名 `voxora` 包与本项目无关。
+
+## 验证
+
+在已安装上述依赖的环境中运行 `python -m unittest discover -s tests -v`。测试不需要联网或模型。音频测试使用真实解码器，翻译接口测试使用固定结果。校验本机模型时可额外运行以下命令检查跨分段同步。
+
+```sh
+voxora-core translate sample.mp4 --source en --bilingual -o sample.review.srt
+```
+
+选一段开头与第 28 秒各有一句话的素材，确认中间静音后字幕仍然对应第二次发声。预览阶段建议同时记录完整耗时和实际播放时的出字时间，避免把批量处理速度当作实时延迟。
