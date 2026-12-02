@@ -1,0 +1,77 @@
+import argparse
+import os
+import sys
+from pathlib import Path
+from time import perf_counter
+
+from . import Pipeline, write_srt
+
+
+def add_model_args(parser: argparse.ArgumentParser):
+    parser.add_argument(
+        "--asr",
+        type=Path,
+        default=os.getenv("VOXORA_ASR"),
+        help="local faster-whisper directory (VOXORA_ASR)",
+    )
+    parser.add_argument(
+        "--mt",
+        type=Path,
+        default=os.getenv("VOXORA_MT"),
+        help="local Hy-MT3 GGUF file (VOXORA_MT)",
+    )
+    parser.add_argument(
+        "--source", default="auto", help="Whisper language code or auto"
+    )
+    parser.add_argument("--target", default="zh", choices=["zh", "en", "ja", "ko"])
+    parser.add_argument("--asr-device", default="cpu", choices=["cpu", "cuda"])
+    parser.add_argument(
+        "--mt-gpu-layers",
+        type=int,
+        default=-1,
+        help="llama.cpp GPU layers (-1 all available, 0 CPU)",
+    )
+
+
+def build_pipeline(args) -> Pipeline:
+    if not args.asr or not args.mt:
+        raise ValueError("set --asr and --mt or VOXORA_ASR and VOXORA_MT")
+    return Pipeline(
+        args.asr,
+        args.mt,
+        source=args.source,
+        target=args.target,
+        asr_device=args.asr_device,
+        mt_gpu_layers=args.mt_gpu_layers,
+    )
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Translate speech into local subtitles."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    translate = commands.add_parser("translate", help="translate the first audio track")
+    translate.add_argument("media", type=Path)
+    translate.add_argument("-o", "--output", type=Path)
+    translate.add_argument("--bilingual", action="store_true")
+    add_model_args(translate)
+    args = parser.parse_args(argv)
+    suffix = ".bilingual" if args.bilingual else ""
+    output = args.output or args.media.with_suffix(f".{args.target}{suffix}.srt")
+    if not args.media.is_file():
+        parser.error(f"missing input: {args.media}")
+    if output.exists():
+        parser.error(f"output exists: {output}")
+    start = perf_counter()
+    try:
+        pipeline = build_pipeline(args)
+        count = write_srt(pipeline.transcribe(args.media), output, args.bilingual)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.exit(1, f"voxora-core: {exc}\n")
+    print(f"{count} cues in {perf_counter() - start:.2f}s → {output}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
