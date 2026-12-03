@@ -10,7 +10,14 @@ readme = "README.md"
 requires-python = ">=3.12"
 
 [project.optional-dependencies]
-inference = ["faster-whisper>=1.2,<2", "llama-cpp-python>=0.3.38,<0.4", "av>=14,<20", "numpy>=1.26,<3"]
+inference = [
+    "faster-whisper>=1.2,<2",
+    "ctranslate2>=4.9.5,<5; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "onnxruntime>=1.14,<2",
+    "llama-cpp-python>=0.3.38,<0.4",
+    "av>=14,<20",
+    "numpy>=1.26,<3",
+]
 
 [project.scripts]
 voxora-core = "voxora_core.cli:main"

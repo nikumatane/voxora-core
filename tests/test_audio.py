@@ -34,6 +34,7 @@ class Audio(TestCase):
     def test_segment_time_and_translation(self):
         session = Pipeline.__new__(Pipeline)
         session.source, session.target = "en", "zh"
+        session.context = False
         session.asr = Mock()
         session.asr.transcribe.return_value = (
             [SimpleNamespace(start=0.1, end=1.2, text=" Good morning.")],
@@ -52,3 +53,43 @@ class Audio(TestCase):
         session = Pipeline.__new__(Pipeline)
         with self.assertRaises(ValueError):
             list(session.transcribe_pcm(b"x"))
+
+    def test_context_is_one_original_line_within_same_language_and_interval(self):
+        session = Pipeline.__new__(Pipeline)
+        session.context = True
+        session._previous = None
+        session.source, session.target = None, "zh"
+        session.asr = Mock()
+        session.translate_text = Mock(return_value="译文")
+        for offset, lang, text, prev in [
+            (0, "en", "train", ""),
+            (1000, "en", "ticket", "train"),
+            (2050, "en", "station", "ticket"),
+            (3100, "ja", "切符", ""),
+            (6700, "ja", "次", ""),
+            (0, "ja", "別の動画", ""),
+        ]:
+            session.asr.transcribe.return_value = (
+                [SimpleNamespace(start=0, end=1, text=text)],
+                SimpleNamespace(language=lang),
+            )
+            list(session.transcribe_pcm(bytes(32000), offset))
+            session.translate_text.assert_called_with(text, prev)
+
+    def test_no_context_across_files(self):
+        from unittest.mock import patch
+
+        session = Pipeline.__new__(Pipeline)
+        session.context = True
+        session._previous = (1, "en", "old")
+        session.source, session.target = None, "zh"
+        session.asr = Mock()
+        session.asr.transcribe.return_value = (
+            [SimpleNamespace(start=0.1, end=1, text="current")],
+            SimpleNamespace(language="en"),
+        )
+        session.translate_text = Mock(return_value="译文")
+        with patch("voxora_core.audio.chunks", return_value=[(0, bytes(32000))]):
+            list(session.transcribe("a.mkv"))
+        session.translate_text.assert_called_once_with("current", "")
+        self.assertIsNone(session._previous)

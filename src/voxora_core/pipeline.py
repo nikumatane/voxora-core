@@ -18,6 +18,7 @@ class Pipeline:
         target="zh",
         asr_device="cpu",
         mt_gpu_layers=-1,
+        context=False,
     ):
         asr, mt = Path(asr), Path(mt)
         for name in ("config.json", "model.bin", "tokenizer.json"):
@@ -27,14 +28,21 @@ class Pipeline:
             raise FileNotFoundError(f"missing local translation model: {mt}")
         if target not in LANGUAGES:
             raise ValueError(f"unsupported translation target: {target}")
+        if asr_device not in ("cpu", "cuda", "mps"):
+            raise ValueError(f"unsupported Whisper device: {asr_device}")
         try:
+            import onnxruntime
             from faster_whisper import WhisperModel
             from llama_cpp import Llama
         except ImportError as exc:
             raise RuntimeError(f"install voxora-core[inference]: {exc}") from exc
 
+        # Silero VAD uses ONNX Runtime. Keep its usage telemetry disabled locally.
+        onnxruntime.disable_telemetry_events()
         self.source = None if source == "auto" else source
         self.target = target
+        self.context = context
+        self._previous = None
         self.asr = WhisperModel(
             str(asr),
             device=asr_device,
@@ -45,11 +53,17 @@ class Pipeline:
             model_path=str(mt), n_gpu_layers=mt_gpu_layers, n_ctx=2048, verbose=False
         )
 
-    def translate_text(self, text: str) -> str:
-        prompt = (
-            f"将以下文本翻译为{LANGUAGES[self.target]}，注意只需要输出翻译后的结果，"
-            f"不要额外解释：\n\n{text}"
-        )
+    def translate_text(self, text: str, previous: str = "") -> str:
+        if previous:
+            prompt = (
+                f"〖背景信息〗\n{previous}\n请结合背景信息将以下文本翻译为"
+                f"{LANGUAGES[self.target]}。\n〖待翻译文本〗\n{text}"
+            )
+        else:
+            prompt = (
+                f"将以下文本翻译为{LANGUAGES[self.target]}，注意只需要输出翻译后的结果，"
+                f"不要额外解释：\n\n{text}"
+            )
         response = self.mt.create_chat_completion(
             messages=[{"role": "user", "content": prompt}],
             max_tokens=512,
@@ -89,13 +103,28 @@ class Pipeline:
             end = min(round(segment.end * 1000), len(pcm) // 32)
             if end <= start:
                 continue
+            start += offset_ms
+            end += offset_ms
+            previous = ""
+            if self.context and self._previous:
+                last_end, language, last_text = self._previous
+                if language == info.language and 0 <= start - last_end <= 2500:
+                    previous = last_text
             translated = (
-                text if info.language == self.target else self.translate_text(text)
+                text
+                if info.language == self.target
+                else self.translate_text(text, previous)
             )
-            yield Cue(offset_ms + start, offset_ms + end, text, translated)
+            if self.context:
+                self._previous = (end, info.language, text)
+            yield Cue(start, end, text, translated)
 
     def transcribe(self, path: Path | str) -> Iterator[Cue]:
         from .audio import chunks
 
-        for start_ms, pcm in chunks(Path(path)):
-            yield from self.transcribe_pcm(pcm, start_ms)
+        self._previous = None
+        try:
+            for start_ms, pcm in chunks(Path(path)):
+                yield from self.transcribe_pcm(pcm, start_ms)
+        finally:
+            self._previous = None

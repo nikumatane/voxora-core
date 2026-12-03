@@ -24,7 +24,17 @@ def add_model_args(parser: argparse.ArgumentParser):
         "--source", default="auto", help="Whisper language code or auto"
     )
     parser.add_argument("--target", default="zh", choices=["zh", "en", "ja", "ko"])
-    parser.add_argument("--asr-device", default="cpu", choices=["cpu", "cuda"])
+    parser.add_argument(
+        "--context",
+        action="store_true",
+        help="use the preceding source cue as translation context",
+    )
+    parser.add_argument(
+        "--asr-device",
+        default="cpu",
+        choices=["cpu", "cuda", "mps"],
+        help="Whisper backend (mps is experimental on Apple Silicon)",
+    )
     parser.add_argument(
         "--mt-gpu-layers",
         type=int,
@@ -43,6 +53,7 @@ def build_pipeline(args) -> Pipeline:
         target=args.target,
         asr_device=args.asr_device,
         mt_gpu_layers=args.mt_gpu_layers,
+        context=args.context,
     )
 
 

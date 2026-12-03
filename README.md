@@ -37,6 +37,8 @@ export VOXORA_MT="$PWD/models/Hy-MT3-1.8B-Q4_K_M.gguf"
 | `--source auto` | 默认对每个片段检测语言。已知语种建议固定为 `ja`、`en` 等 Whisper 语言代码，尤其是短句 |
 | `--target zh` | 默认简体中文。可选 `en`、`ja`、`ko`，尚未完整验证所有组合 |
 | `--asr-device cpu` | 识别默认 CPU INT8。已配置兼容 CUDA 和 cuDNN 的 NVIDIA 机器可试 `cuda` 和 FP16 |
+| `--asr-device mps` | Apple Silicon 上的实验性 Metal 加速，测试环境为 CTranslate2 4.9.5，使用 FP16。首次识别需要预热，遇到兼容问题可改回 cpu |
+| `--context` | 翻译时参考紧邻的上一句原文。适用于同一场景中的连续对白，默认关闭 |
 | `--mt-gpu-layers -1` | 尝试将翻译模型放到可用的 GPU。设为 0 请求 CPU 推理。加速能力取决于 llama.cpp 编译选项和系统设备权限 |
 
 ### Python
@@ -52,11 +54,19 @@ write_srt(session.transcribe("movie.mp4"), "movie.srt", bilingual=True)
 
 `session.transcribe_pcm(pcm, offset_ms)` 接收 16 kHz 单声道、有符号 16 位小端 PCM 字节。传入整段短句和首个样本的毫秒位置。两个入口都依次返回 `Cue(start_ms, end_ms, source_text, target_text)`。同一会话复用模型，顺序调用。
 
+在 Apple Silicon 上使用以下命令对照 CPU 与 MPS。比较时请用相同的模型、音频与源语言。可以去掉 `--context` 单独评估上下文的影响。
+
+```sh
+voxora-core translate movie.mkv --source ja --asr-device mps --context --bilingual -o movie.mps.srt
+```
+
+SDK 设置 `Pipeline(..., asr_device="mps", context=True)` 即可启用。一个启用上下文的会话应按时间顺序接收同一来源的 PCM，切换实时来源时请使用新会话。运行时会在当前进程中调用 ONNX Runtime 的遥测关闭接口。模型与音频均在本机处理。
+
 ## 处理流程与边界
 
 1. PyAV 解码本地媒体的首条音轨。根据媒体显示时间分段，缓冲约 24 秒，优先在尾部 4 秒内音量较低处切开。长句仍可能被切断。
 2. faster-whisper 做语音活动检测和识别，保留时间偏移。时间戳为模型估计值。多音轨选择、跳转调度和字幕缓存尚未实现。
-3. Hy-MT3 通过本机 llama.cpp 逐段翻译，源语言与目标语言相同时复用原文。尚未跨句统一术语或结合画面校对。建议检查人名、数字和专业名词。
+3. Hy-MT3 通过本机 llama.cpp 逐段翻译，源语言与目标语言相同时复用原文。使用 `--context` 时只传入同语种、时间不重叠且间隔不超过 2.5 秒的上一句原文。新文件会清空历史。尚未结合画面校对。建议检查人名、数字和专业名词。
 
 模型路径只接受本地文件。本仓库不包含模型权重。使用前请阅读 [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) 和 [Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) 各自的使用条款。PyPI 上的同名 `voxora` 包与本项目无关。
 
