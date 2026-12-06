@@ -19,9 +19,33 @@ voxora-core translate movie.mkv --source ja --target zh --bilingual \
   --asr models/whisper-small --mt models/Hy-MT3-1.8B-Q4_K_M.gguf
 ```
 
-Windows PowerShell 用 `.\.venv\Scripts\Activate.ps1` 激活环境，并将最后一条命令写在一行。可使用 `python tools/fetch_models.py --host modelscope` 从 ModelScope 获取同一组文件。首次下载约 1.84 GB，逐个校验 SHA-256。已有文件校验失败时，脚本停止并报告文件名。
+Windows PowerShell 用 `.\.venv\Scripts\Activate.ps1` 激活环境，并将最后一条命令写在一行。可使用 `python tools/fetch_models.py --host modelscope` 从 ModelScope 获取同一组文件。首次下载约 1.83 GB，逐个校验 SHA-256。已有文件校验失败时，脚本停止并报告文件名。
 
 输出为 UTF-8 的 `movie.zh.bilingual.srt`。省略 `--bilingual` 只保留译文。用 `-o movie.srt` 指定输出位置。命令拒绝覆盖已有文件。全静音输入可能得到空文件，完成时显示字幕条数。
+
+### Live 与 Pot 共享模型
+
+两端可以共用一份翻译模型，各自保存识别模型的选择。默认选中 Small。安装模型需要显式操作，打开设置、查看列表和运行推理都不会触发下载。
+
+| 组合 | 识别模型 | 共用翻译模型 | 首次安装合计 |
+|---|---:|---:|---:|
+| [Whisper Base](https://huggingface.co/Systran/faster-whisper-base) | 148 MB | Hy-MT3 1.8B Q4_K_M | 1.50 GB |
+| [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) | 486 MB | Hy-MT3 1.8B Q4_K_M | 1.83 GB |
+
+表中使用十进制容量。已有翻译模型时，切换组合只需要安装缺少的识别文件。应用可以直接调用 `voxora_core.models`，开发调试也可用以下命令。
+
+```sh
+python -m voxora_core.models list --client live
+python -m voxora_core.models install --client live --profile base --host huggingface
+python -m voxora_core.models select --client live --profile base
+python -m voxora_core.models list --client pot
+```
+
+- `list` 只检查文件是否存在、长度是否匹配，输出一行 JSON。每组的 `bytes` 是合计字节数，`missing_bytes` 按缺失或长度不匹配的文件统计。
+- `install` 可选 `huggingface` 或 `modelscope`，每行输出含 `file`、`done`、`total` 的 JSON。进度按整组累计，含已验证的复用文件。新文件在同目录临时写入，SHA-256 校验通过后才移入正式路径。失败时保留已验证的文件，重试会重下未完成的文件。若已有文件损坏，先将报错文件移出模型目录再重试。
+- `select` 校验整组后才保存选择，成功返回与 `list` 相同的结构，失败保留原选择。安装和切换是两个独立操作。集成方通过 `selected_paths("pot")` 或 `selected_paths("live")` 获取本地识别目录与翻译文件。
+
+模型目录优先使用 `--dir`，其次是 `VOXORA_MODELS`。未指定时 macOS 使用 `~/Library/Application Support/Voxora/models`，Windows 使用 `%LOCALAPPDATA%\Voxora\models`，Linux 使用 `$XDG_DATA_HOME/voxora/models` 或 `~/.local/share/voxora/models`。上面的快速开始脚本仍默认使用当前目录下的 `models`。已有这套本地权重时，可以把应用的 `VOXORA_MODELS` 指向该目录，避免重复下载。
 
 ### 重用模型
 
