@@ -78,6 +78,12 @@ write_srt(session.transcribe("movie.mp4"), "movie.srt", bilingual=True)
 
 `session.transcribe_pcm(pcm, offset_ms)` 接收 16 kHz 单声道、有符号 16 位小端 PCM 字节。传入整段短句和首个样本的毫秒位置。两个入口都依次返回 `Cue(start_ms, end_ms, source_text, target_text)`。同一会话复用模型，顺序调用。
 
+#### 实时人声检测和跨段去重
+
+Live 使用 `voxora_core.vad.SileroVAD()` 检测人声。每个流单独创建检测器，每次传入连续 512 个样本（32 毫秒、1024 字节），返回当前帧的人声概率。切换来源后需重建检测器或调用 `reset()`。复用 faster-whisper 1.2.1 自带的 Silero V6 ONNX 权重，运行在 CPU 上，无需另下载模型。重叠的旧音频只用于识别，同一帧只送入检测器一次。
+
+对已经过人声检测的实时片段，使用 `session.transcribe_pcm(pcm, offset_ms, live=True, overlap_ms=shared_ms)` 跳过第二次分段。`offset_ms` 是包含重叠部分的实际起点，`shared_ms` 为与上次送入识别的音频真正重合的毫秒数，首次传 0。有重叠时才计算词级时间。仅当新片段开头的词落在上一窗口同语种字幕已覆盖的时间内，且与原文末尾吻合时，才在翻译前去除这些词。不同转写、时间估计偏差或译文补全仍可能造成重复。去重不依赖翻译上下文开关。文件识别和默认 PCM 接口继续使用原有的离线检测。
+
 在 Apple Silicon 上使用以下命令对照 CPU 与 MPS。比较时请用相同的模型、音频与源语言。可以去掉 `--context` 单独评估上下文的影响。
 
 ```sh
