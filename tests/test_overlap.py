@@ -41,10 +41,12 @@ class LiveOverlap(TestCase):
         self.assertEqual(self.decode(0, line), [Cue(0, 1000, "はい。", "译文")])
         kwargs = self.pipe.asr.transcribe.call_args.kwargs
         self.assertTrue(kwargs["vad_filter"])
+        self.assertNotIn("temperature", kwargs)
         self.assertFalse(kwargs.get("word_timestamps", False))
         self.decode(0, line, live=True)
         kwargs = self.pipe.asr.transcribe.call_args.kwargs
         self.assertFalse(kwargs["vad_filter"])
+        self.assertNotIn("temperature", kwargs)
         self.assertFalse(kwargs.get("word_timestamps", False))
         self.assertEqual(
             self.decode(1000, line, live=True), [Cue(1000, 2000, "はい。", "译文")]
@@ -56,6 +58,7 @@ class LiveOverlap(TestCase):
         cues = self.decode(600, new, live=True, overlap_ms=400)
         self.assertEqual(cues, [Cue(1040, 1450, "です。", "译文")])
         self.assertTrue(self.pipe.asr.transcribe.call_args.kwargs["word_timestamps"])
+        self.assertEqual(self.pipe.asr.transcribe.call_args.kwargs["temperature"], 0.0)
         self.assertEqual(
             self.pipe.translate_text.call_args_list,
             [call("駅はTokyo、東口。", ""), call("です。", "")],

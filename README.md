@@ -84,7 +84,11 @@ Live 使用 `voxora_core.vad.SileroVAD()` 检测人声。每个流单独创建�
 
 对已经过人声检测的实时片段，使用 `session.transcribe_pcm(pcm, offset_ms, live=True, overlap_ms=shared_ms)` 跳过第二次分段。`offset_ms` 是包含重叠部分的实际起点，`shared_ms` 为与上次送入识别的音频真正重合的毫秒数，首次传 0。有重叠时才计算词级时间。仅当新片段开头的词落在上一窗口同语种字幕已覆盖的时间内，且与原文末尾吻合时，才在翻译前去除这些词。不同转写、时间估计偏差或译文补全仍可能造成重复。去重不依赖翻译上下文开关。文件识别和默认 PCM 接口继续使用原有的离线检测。
 
-在 Apple Silicon 上使用以下命令对照 CPU 与 MPS。比较时请用相同的模型、音频与源语言。可以去掉 `--context` 单独评估上下文的影响。
+实时重叠片段采用单次束搜索，避免模糊尾音触发多次随机采样、拖慢后续对白。这个选择也会减少低置信度语音的纠错机会。其余片段保留 faster-whisper 默认的重试策略。
+
+#### 在 Apple Silicon 上对照 CPU 与 MPS
+
+比较时请用相同的模型、音频与源语言。可以去掉 `--context` 单独评估上下文的影响。
 
 ```sh
 voxora-core translate movie.mkv --source ja --asr-device mps --context --bilingual -o movie.mps.srt

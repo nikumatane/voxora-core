@@ -122,6 +122,9 @@ class Pipeline:
             beam_size=3,
             vad_filter=not live,
             word_timestamps=bool(overlap_ms),
+            # Avoid repeated sampling of a low-confidence fragment after a cut.
+            # Other windows keep faster-whisper's normal fallback policy.
+            **({"temperature": 0.0} if overlap_ms else {}),
             vad_parameters={"min_silence_duration_ms": 450, "speech_pad_ms": 160},
             condition_on_previous_text=False,
         )
