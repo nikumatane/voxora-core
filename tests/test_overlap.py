@@ -52,6 +52,20 @@ class LiveOverlap(TestCase):
             self.decode(1000, line, live=True), [Cue(1000, 2000, "はい。", "译文")]
         )
 
+    def test_auto_detection_skips_same_language_and_resets_context_on_switch(self):
+        self.pipe.context = True
+        self.pipe.target = "en"
+        first = self.decode(0, segment((0, 1000, "Yes")), language="en")
+        self.assertEqual(first, [Cue(0, 1000, "Yes", "Yes")])
+        self.pipe.translate_text.assert_not_called()
+        self.decode(1000, segment((0, 1000, "本当？")), language="ja")
+        self.decode(2000, segment((0, 1000, "はい。")), language="ja")
+        self.decode(3000, segment((0, 1000, "确定吗？")), language="zh")
+        self.assertEqual(
+            self.pipe.translate_text.call_args_list,
+            [call("本当？", ""), call("はい。", "本当？"), call("确定吗？", "")],
+        )
+
     def test_trimmed_mixed_script_prefix_is_not_translated_twice_without_context(self):
         self.decode(0, segment((0, 1000, "駅はTokyo、東口。")), live=True)
         new = segment((0, 180, " TOKYO"), (180, 400, "東口！"), (440, 850, "です。"))

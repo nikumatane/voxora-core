@@ -1,10 +1,11 @@
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 from time import perf_counter
 
-from . import Pipeline, write_srt
+from . import LANGUAGES, Pipeline, write_srt
 
 
 def add_model_args(parser: argparse.ArgumentParser):
@@ -23,7 +24,7 @@ def add_model_args(parser: argparse.ArgumentParser):
     parser.add_argument(
         "--source", default="auto", help="Whisper language code or auto"
     )
-    parser.add_argument("--target", default="zh", choices=["zh", "en", "ja", "ko"])
+    parser.add_argument("--target", default="zh", choices=LANGUAGES)
     parser.add_argument(
         "--context",
         action="store_true",
@@ -62,12 +63,27 @@ def main(argv=None) -> int:
         description="Translate speech into local subtitles."
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    languages = commands.add_parser(
+        "languages", help="list available subtitle languages"
+    )
+    languages.add_argument(
+        "--json", action="store_true", help="print machine-readable JSON"
+    )
     translate = commands.add_parser("translate", help="translate the first audio track")
     translate.add_argument("media", type=Path)
     translate.add_argument("-o", "--output", type=Path)
     translate.add_argument("--bilingual", action="store_true")
     add_model_args(translate)
     args = parser.parse_args(argv)
+    if args.command == "languages":
+        if args.json:
+            entries = [{"code": code, "name": name} for code, name in LANGUAGES.items()]
+            print(json.dumps(entries))
+        else:
+            for code, name in LANGUAGES.items():
+                print(f"{code}\t{name}")
+        return 0
+
     suffix = ".bilingual" if args.bilingual else ""
     output = args.output or args.media.with_suffix(f".{args.target}{suffix}.srt")
     if not args.media.is_file():

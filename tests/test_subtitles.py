@@ -21,6 +21,10 @@ class Subtitles(TestCase):
             "1\n00:59:59,999 --> 01:00:00,001\nHello\n你好\n\n",
         )
 
+    def test_same_language_bilingual_output_has_only_one_line(self):
+        write_srt([Cue(0, 1000, "Hello", "Hello")], self.out, bilingual=True)
+        self.assertEqual(self.out.read_text().count("Hello"), 1)
+
     def test_existing_file_is_preserved(self):
         self.out.write_bytes(b"mine")
         with self.assertRaises(FileExistsError):

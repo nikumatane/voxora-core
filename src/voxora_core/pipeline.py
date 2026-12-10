@@ -3,8 +3,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .subtitles import Cue
+from .translation import LANGUAGES, target_name, translate_text
 
-LANGUAGES = {"zh": "简体中文", "en": "英语", "ja": "日语", "ko": "韩语"}
+__all__ = ["LANGUAGES", "Pipeline"]
 
 
 def _new_words(words, previous: str, overlap_ms: int):
@@ -46,8 +47,7 @@ class Pipeline:
                 raise FileNotFoundError(f"missing local ASR file: {asr / name}")
         if not mt.is_file():
             raise FileNotFoundError(f"missing local translation model: {mt}")
-        if target not in LANGUAGES:
-            raise ValueError(f"unsupported translation target: {target}")
+        target_name(target)
         if asr_device not in ("cpu", "cuda", "mps"):
             raise ValueError(f"unsupported Whisper device: {asr_device}")
         try:
@@ -75,29 +75,13 @@ class Pipeline:
         )
 
     def translate_text(self, text: str, previous: str = "") -> str:
-        if previous:
-            prompt = (
-                f"〖背景信息〗\n{previous}\n请结合背景信息将以下文本翻译为"
-                f"{LANGUAGES[self.target]}。\n〖待翻译文本〗\n{text}"
-            )
-        else:
-            prompt = (
-                f"将以下文本翻译为{LANGUAGES[self.target]}，注意只需要输出翻译后的结果，"
-                f"不要额外解释：\n\n{text}"
-            )
-        response = self.mt.create_chat_completion(
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=512,
-            temperature=0.0,
-            repeat_penalty=1.05,
+        return translate_text(
+            self.mt,
+            text,
+            source=getattr(self, "source", None),
+            target=self.target,
+            previous=previous,
         )
-        choice = response["choices"][0]
-        if choice["finish_reason"] == "length":
-            raise RuntimeError("translation hit the token limit")
-        result = choice["message"]["content"]
-        if not result or not result.strip():
-            raise RuntimeError("translator returned empty text")
-        return result.strip()
 
     def transcribe_pcm(
         self, pcm: bytes, offset_ms: int = 0, *, live: bool = False, overlap_ms: int = 0

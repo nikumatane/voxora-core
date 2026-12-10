@@ -1,0 +1,52 @@
+"""Supported subtitle languages and local text translation, independent of ASR."""
+
+# Keys are Whisper codes. Values double as display names and Hy-MT3 prompt names.
+LANGUAGES = {"zh": "简体中文", "en": "英语", "ja": "日语", "ko": "韩语"}
+
+
+def target_name(code: str) -> str:
+    if code not in LANGUAGES:
+        raise ValueError(f"unsupported translation target: {code}")
+    return LANGUAGES[code]
+
+
+def translate_text(
+    mt,
+    text: str,
+    *,
+    source: str | None = "auto",
+    target: str = "zh",
+    previous: str = "",
+) -> str:
+    """Translate a single cue with an existing chat model and optional source context.
+
+    Pass the source code to skip same-language inference. For an unknown source
+    or a Whisper-only code, the model infers the language from the text.
+    """
+    destination = target_name(target)
+    if source == target:
+        return text
+
+    # Preserve the existing Chinese-target prompt, including its context markers.
+    origin = LANGUAGES.get(source, "") if source and target != "zh" else ""
+    instruction = f"将以下{origin}文本翻译为{destination}"
+    if previous:
+        prompt = (
+            f"〖背景信息〗\n{previous}\n请结合背景信息{instruction}。"
+            f"\n〖待翻译文本〗\n{text}"
+        )
+    else:
+        prompt = f"{instruction}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}"
+    response = mt.create_chat_completion(
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=512,
+        temperature=0.0,
+        repeat_penalty=1.05,
+    )
+    choice = response["choices"][0]
+    if choice["finish_reason"] == "length":
+        raise RuntimeError("translation hit the token limit")
+    result = choice["message"]["content"]
+    if not result or not result.strip():
+        raise RuntimeError("translator returned empty text")
+    return result.strip()

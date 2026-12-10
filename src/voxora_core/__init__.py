@@ -2,5 +2,6 @@
 
 from .pipeline import Pipeline
 from .subtitles import Cue, write_srt
+from .translation import LANGUAGES, translate_text
 
-__all__ = ["Cue", "Pipeline", "write_srt"]
+__all__ = ["LANGUAGES", "Cue", "Pipeline", "translate_text", "write_srt"]

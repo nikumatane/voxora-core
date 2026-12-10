@@ -59,11 +59,26 @@ export VOXORA_MT="$PWD/models/Hy-MT3-1.8B-Q4_K_M.gguf"
 | 选项 | 用途 |
 | --- | --- |
 | `--source auto` | 默认对每个片段检测语言。已知语种建议固定为 `ja`、`en` 等 Whisper 语言代码，尤其是短句 |
-| `--target zh` | 默认简体中文。可选 `en`、`ja`、`ko`，尚未完整验证所有组合 |
+| `--target zh` | 默认简体中文。运行 `voxora-core languages` 查看可选目标语言 |
 | `--asr-device cpu` | 识别默认 CPU INT8。已配置兼容 CUDA 和 cuDNN 的 NVIDIA 机器可试 `cuda` 和 FP16 |
 | `--asr-device mps` | Apple Silicon 上的实验性 Metal 加速，测试环境为 CTranslate2 4.9.5，使用 FP16。首次识别需要预热，遇到兼容问题可改回 cpu |
 | `--context` | 翻译时参考紧邻的上一句原文。适用于同一场景中的连续对白，默认关闭 |
 | `--mt-gpu-layers -1` | 尝试将翻译模型放到可用的 GPU。设为 0 请求 CPU 推理。加速能力取决于 llama.cpp 编译选项和系统设备权限 |
+
+### 互译与同语种转写
+
+简体中文 `zh`、英语 `en`、日语 `ja` 和韩语 `ko` 可互为源语言和目标语言。下列命令沿用上面设置的模型路径。
+
+```sh
+voxora-core translate english.mp4 --source en --target ja --context --bilingual
+voxora-core translate japanese.mp4 --source ja --target en
+voxora-core translate chinese.mp4 --source zh --target ja
+voxora-core translate english.mp4 --source en --target en
+```
+
+最后一条只输出英文原字幕。文件和实时会话仍初始化两个模型，识别语种与目标相同的片段会跳过翻译推理。双语 SRT 对相同文本只写一行。`auto` 只用于输入。源语言还可传入 Whisper 支持的其他代码，翻译质量取决于模型对该语言的支持程度。
+
+`voxora_core.translation.LANGUAGES` 维护语言代码及中文名称。接入已被 Whisper 和翻译模型支持的语言时，向此表添加对应项，并用该语言的语音样本验证两个方向。命令行和 `python -m voxora_core languages --json` 共用此表。后者输出仅含 `code` 和 `name` 的对象数组，可在构建客户端时读取，无需模型或推理依赖。使用构建期语言列表的客户端需要重新构建。
 
 ### Python
 
@@ -77,6 +92,21 @@ write_srt(session.transcribe("movie.mp4"), "movie.srt", bilingual=True)
 ```
 
 `session.transcribe_pcm(pcm, offset_ms)` 接收 16 kHz 单声道、有符号 16 位小端 PCM 字节。传入整段短句和首个样本的毫秒位置。两个入口都依次返回 `Cue(start_ms, end_ms, source_text, target_text)`。同一会话复用模型，顺序调用。
+
+#### 单独翻译已识别文本
+
+已有日文或英文字幕时，可以只加载一次翻译模型，直接调用 `translate_text`。它返回当前条目的译文，`previous` 可传入紧邻的同语种原文。已有 `Pipeline` 时可复用 `session.mt`。
+
+```python
+from llama_cpp import Llama
+from voxora_core import translate_text
+
+mt = Llama(model_path="models/Hy-MT3-1.8B-Q4_K_M.gguf", n_ctx=2048, n_gpu_layers=-1)
+print(translate_text(mt, "At noon.", source="en", target="ja", previous="When?"))
+print(translate_text(mt, "どこですか？", source="ja", target="zh"))
+```
+
+纯文本调用不运行 Whisper。未给出源语言时，由翻译模型从原文判断语言。要保证同语种直出，请显式传入相同的 `source` 和 `target`。
 
 #### 实时人声检测和跨段去重
 
