@@ -15,6 +15,17 @@ def asset(name, data):
     return models.Asset(name, len(data), hashlib.sha256(data).hexdigest())
 
 
+class CatalogTest(unittest.TestCase):
+    def test_medium_uses_shared_translation_weights(self):
+        with TemporaryDirectory() as tmp:
+            catalog = models.status("live", Path(tmp))
+        profiles = {p["id"]: p for p in catalog["profiles"]}
+        self.assertEqual(tuple(profiles), models.PROFILES)
+        self.assertEqual(catalog["selected"], "small")
+        self.assertEqual(profiles["medium"]["bytes"], 2879003895)
+        self.assertEqual(profiles["medium"]["name"], "Whisper Medium")
+
+
 class FetchTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())) / "本地 models"
@@ -23,7 +34,7 @@ class FetchTest(unittest.TestCase):
         self.enterContext(
             patch.multiple(
                 models,
-                _ASR={p: (asset("model.bin", p.encode()),) for p in ("base", "small")},
+                _ASR={p: (asset("model.bin", p.encode()),) for p in models.PROFILES},
                 _COMMON=(),
                 _MT=asset("translate.gguf", b"mt"),
             )
@@ -39,7 +50,7 @@ class FetchTest(unittest.TestCase):
         (state,) = self.cli("list", "--client", "live")
         self.assertEqual(state["directory"], str(self.root))
         self.assertEqual(state["selected"], "small")
-        self.assertEqual([p["missing_bytes"] for p in state["profiles"]], [6, 7])
+        self.assertEqual([p["missing_bytes"] for p in state["profiles"]], [6, 7, 8])
         self.assertEqual(
             models.selected_paths("pot"),
             (self.root / "whisper-small", self.root / "translate.gguf"),
@@ -78,6 +89,21 @@ class FetchTest(unittest.TestCase):
         )
         self.assertEqual(models.selected_paths("pot")[0].name, "whisper-small")
         self.assertEqual(models.selected_paths("live")[0].name, "whisper-base")
+
+    def test_medium_reuses_translation_and_requires_explicit_selection(self):
+        self.urlopen.side_effect = [
+            io.BytesIO(b"small"),
+            io.BytesIO(b"mt"),
+            io.BytesIO(b"medium"),
+        ]
+        models.install("small")
+        self.cli("install", "--profile", "medium", "--host", "modelscope")
+        self.assertEqual(self.urlopen.call_count, 3)
+        self.assertIn("/Systran/faster-whisper-medium/", self.urlopen.call_args.args[0])
+        self.assertEqual(models.status("live")["selected"], "small")
+        self.cli("select", "--profile", "medium", "--client", "live")
+        self.assertEqual(models.selected_paths("live")[0].name, "whisper-medium")
+        self.assertEqual(models.selected_paths("pot")[0].name, "whisper-small")
 
     def test_wrong_digest_leaves_no_weights(self):
         self.urlopen.return_value = io.BytesIO(b"oops")

@@ -5,14 +5,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from voxora_core.models import HOSTS, install
+from voxora_core.models import HOSTS, PROFILES, install
 
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare local Voxora models.")
     parser.add_argument("--dir", type=Path, default=Path("models"))
     parser.add_argument("--host", choices=HOSTS, default="huggingface")
-    parser.add_argument("--profile", choices=("base", "small"), default="small")
+    parser.add_argument("--profile", choices=PROFILES, default="small")
     args = parser.parse_args()
     current = None
 

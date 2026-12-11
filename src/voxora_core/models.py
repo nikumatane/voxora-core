@@ -49,7 +49,20 @@ _ASR = {
             "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
         ),
     ),
+    "medium": (
+        Asset(
+            "config.json",
+            2257,
+            "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807",
+        ),
+        Asset(
+            "model.bin",
+            1527906378,
+            "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae",
+        ),
+    ),
 }
+PROFILES = tuple(_ASR)
 _COMMON = (
     Asset(
         "tokenizer.json",
@@ -228,7 +241,7 @@ def main(argv=None):
         command.add_argument("--dir", type=Path)
         command.add_argument("--client", choices=CLIENTS, default="live")
         if name != "list":
-            command.add_argument("--profile", choices=_ASR, required=True)
+            command.add_argument("--profile", choices=PROFILES, required=True)
         if name == "install":
             command.add_argument("--host", choices=HOSTS, default="huggingface")
     args = parser.parse_args(argv)

@@ -31,6 +31,7 @@ Windows PowerShell 用 `.\.venv\Scripts\Activate.ps1` 激活环境，并将最�
 |---|---:|---:|---:|
 | [Whisper Base](https://huggingface.co/Systran/faster-whisper-base) | 148 MB | Hy-MT3 1.8B Q4_K_M | 1.50 GB |
 | [Whisper Small](https://huggingface.co/Systran/faster-whisper-small) | 486 MB | Hy-MT3 1.8B Q4_K_M | 1.83 GB |
+| [Whisper Medium](https://huggingface.co/Systran/faster-whisper-medium) | 1.53 GB | Hy-MT3 1.8B Q4_K_M | 2.88 GB |
 
 表中使用十进制容量。已有翻译模型时，切换组合只需要安装缺少的识别文件。应用可以直接调用 `voxora_core.models`，开发调试也可用以下命令。
 
@@ -40,6 +41,8 @@ python -m voxora_core.models install --client live --profile base --host hugging
 python -m voxora_core.models select --client live --profile base
 python -m voxora_core.models list --client pot
 ```
+
+想在 Live 使用 Medium 时，把上面两条安装和选择命令中的 `--profile base` 改成 `--profile medium`。已有的 Hy-MT3 文件通过校验后会直接复用。单独使用 Core 时，可运行 `python tools/fetch_models.py --profile medium`，再把翻译命令的识别路径改为 `--asr models/whisper-medium`。
 
 - `list` 只检查文件是否存在、长度是否匹配，输出一行 JSON。每组的 `bytes` 是合计字节数，`missing_bytes` 按缺失或长度不匹配的文件统计。
 - `install` 可选 `huggingface` 或 `modelscope`，每行输出含 `file`、`done`、`total` 的 JSON。进度按整组累计，含已验证的复用文件。新文件在同目录临时写入，SHA-256 校验通过后才移入正式路径。失败时保留已验证的文件，重试会重下未完成的文件。若已有文件损坏，先将报错文件移出模型目录再重试。
