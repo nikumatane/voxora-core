@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import benchmark
+
 from voxora_core import Cue
 
 
