@@ -66,6 +66,7 @@ export VOXORA_MT="$PWD/models/Hy-MT3-1.8B-Q4_K_M.gguf"
 | `--asr-device cpu` | 识别默认 CPU INT8。已配置兼容 CUDA 和 cuDNN 的 NVIDIA 机器可试 `cuda` 和 FP16 |
 | `--asr-device mps` | Apple Silicon 上的实验性 Metal 加速，测试环境为 CTranslate2 4.9.5，使用 FP16。首次识别需要预热，遇到兼容问题可改回 cpu |
 | `--context` | 翻译时参考紧邻的上一句原文。适用于同一场景中的连续对白，默认关闭 |
+| `--smart` | 文件翻译前按源语言合并相邻的未完短句，默认关闭。可与 `--context` 分别开启 |
 | `--mt-gpu-layers -1` | 尝试将翻译模型放到可用的 GPU。设为 0 请求 CPU 推理。加速能力取决于 llama.cpp 编译选项和系统设备权限 |
 
 ### 互译与同语种转写
@@ -83,6 +84,20 @@ voxora-core translate english.mp4 --source en --target en
 
 `voxora_core.translation.LANGUAGES` 维护语言代码及中文名称。接入已被 Whisper 和翻译模型支持的语言时，向此表添加对应项，并用该语言的语音样本验证两个方向。命令行和 `python -m voxora_core languages --json` 共用此表。后者输出仅含 `code` 和 `name` 的对象数组，可在构建客户端时读取，无需模型或推理依赖。使用构建期语言列表的客户端需要重新构建。
 
+### 文件翻译中的短句合并
+
+```sh
+voxora-core translate english.mp4 --source en --target zh --smart --bilingual -o review.srt
+```
+
+`--smart` 在一个解码窗口内，将相邻且间隔为 0–250 毫秒的未完片段合成一条再翻译。新字幕保留第一条的开始时间和最后一条的结束时间，合并后最多 9 秒。原有长句不会被截短。
+
+- 英语尝试接续介词、连接词、被拆开的专名或小写开头的后半句。
+- 中文尝试接续数值与单位、数量陈述和部分时间短语。保留原始识别的数字，不推算年份。
+- 日语只在部分助词后尝试接续，遇到明显的短答或改口则保留分行。
+
+使用 `--source auto` 时按每个窗口检测到的语言应用规则。同语种转写、其他语言和实时 PCM 保持原有断句。该功能不识别说话人，快速问答仍可能误合并。需要严格保留逐条时间码时请关闭此选项。
+
 ### Python
 
 ```python
@@ -95,6 +110,8 @@ write_srt(session.transcribe("movie.mp4"), "movie.srt", bilingual=True)
 ```
 
 `session.transcribe_pcm(pcm, offset_ms)` 接收 16 kHz 单声道、有符号 16 位小端 PCM 字节。传入整段短句和首个样本的毫秒位置。两个入口都依次返回 `Cue(start_ms, end_ms, source_text, target_text)`。同一会话复用模型，顺序调用。
+
+`session.transcribe(path, smart=True, progress=on_progress)` 启用文件短句合并。两个关键字参数都可省略。迭代器完成每个音频窗口后调用一次 `on_progress(processed_ms)`，传入该窗口在媒体时间轴上的结束毫秒，包括没有字幕的静音窗口。回调抛出的异常会终止处理。
 
 #### 单独翻译已识别文本
 
@@ -146,3 +163,5 @@ voxora-core translate sample.mp4 --source en --bilingual -o sample.review.srt
 ```
 
 选一段开头与第 28 秒各有一句话的素材，确认中间静音后字幕仍然对应第二次发声。预览阶段建议同时记录完整耗时和实际播放时的出字时间，避免把批量处理速度当作实时延迟。
+
+要复测不同语言方向的字幕效果，请参考[多语言回归评测](tools/benchmark.md)。

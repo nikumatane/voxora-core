@@ -56,6 +56,15 @@ class Subtitles(TestCase):
             self.assertEqual(main(["translate", str(media)]), 0)
         self.assertTrue(media.with_suffix(".zh.srt").read_text().endswith("你好\n\n"))
 
+    def test_cli_smart_is_independent_of_context(self):
+        media = self.out.with_suffix(".mp4")
+        media.touch()
+        with patch("voxora_core.cli.build_pipeline") as build:
+            build.return_value.transcribe.return_value = [self.cue]
+            self.assertEqual(main(["translate", str(media), "--smart"]), 0)
+            build.return_value.transcribe.assert_called_once_with(media, smart=True)
+            self.assertFalse(build.call_args.args[0].context)
+
     def test_no_implicit_download(self):
         with self.assertRaisesRegex(FileNotFoundError, "missing local ASR"):
             Pipeline(self.out.parent, self.out)

@@ -73,6 +73,11 @@ def main(argv=None) -> int:
     translate.add_argument("media", type=Path)
     translate.add_argument("-o", "--output", type=Path)
     translate.add_argument("--bilingual", action="store_true")
+    translate.add_argument(
+        "--smart",
+        action="store_true",
+        help="join short, unfinished English, Chinese or Japanese fragments before translation",
+    )
     add_model_args(translate)
     args = parser.parse_args(argv)
     if args.command == "languages":
@@ -93,7 +98,8 @@ def main(argv=None) -> int:
     start = perf_counter()
     try:
         pipeline = build_pipeline(args)
-        count = write_srt(pipeline.transcribe(args.media), output, args.bilingual)
+        cues = pipeline.transcribe(args.media, smart=args.smart)
+        count = write_srt(cues, output, args.bilingual)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.exit(1, f"voxora-core: {exc}\n")
     print(f"{count} cues in {perf_counter() - start:.2f}s → {output}", file=sys.stderr)

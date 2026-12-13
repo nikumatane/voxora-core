@@ -1,7 +1,9 @@
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from .audio import BYTES_PER_MS
+from .segmentation import Fragment, merge_fragments
 from .subtitles import Cue
 from .translation import LANGUAGES, target_name, translate_text
 
@@ -25,6 +27,36 @@ def _new_words(words, previous: str, overlap_ms: int):
         if prefix and suffix[-len(prefix) :] == prefix:
             skip = index + 1
     return words[skip:]
+
+
+def _fragments(
+    segments, offset_ms: int, duration_ms: int, prior: list[Cue], overlap_ms: int
+) -> Iterator[Fragment]:
+    for segment in segments:
+        text = segment.text.strip()
+        start = round(segment.start * 1000)
+        end = min(round(segment.end * 1000), duration_ms)
+        if prior and start < overlap_ms and segment.words:
+            words = segment.words
+            for cue in prior:
+                covered = min(overlap_ms, cue.end_ms - offset_ms)
+                onset = round(words[0].start * 1000)
+                if not cue.start_ms - offset_ms <= onset < covered:
+                    continue
+                words = _new_words(words, cue.source_text, covered)
+                if not words:
+                    break
+            if not words:
+                continue
+            if len(words) != len(segment.words):
+                text = "".join(w.word for w in words).strip()
+                start = round(1000 * words[0].start)
+            covered = min(overlap_ms, prior[-1].end_ms - offset_ms)
+            if end > covered:
+                start = max(start, covered)
+        if not text or end <= start:
+            continue
+        yield start + offset_ms, end + offset_ms, text
 
 
 class Pipeline:
@@ -91,9 +123,14 @@ class Pipeline:
         overlap_ms is audio shared with the preceding input, not a time span
         to discard. Recovered words in that region can still be new.
         """
+        return self._window(pcm, offset_ms, live=live, overlap_ms=overlap_ms)
+
+    def _window(
+        self, pcm: bytes, offset_ms: int, *, live=False, overlap_ms=0, smart=False
+    ) -> Iterator[Cue]:
         if offset_ms < 0 or len(pcm) % 2:
             raise ValueError("expected a non-negative offset and whole PCM16 samples")
-        if not 0 <= overlap_ms <= len(pcm) // 32 or (overlap_ms and not live):
+        if not 0 <= overlap_ms <= len(pcm) // BYTES_PER_MS or (overlap_ms and not live):
             raise ValueError("overlap must be inside a live PCM window")
         if not pcm:
             return
@@ -116,32 +153,12 @@ class Pipeline:
         if overlap_ms and self._previous and self._previous[1] == info.language:
             prior = self._last_window
         self._last_window = []
-        for segment in segments:
-            text = segment.text.strip()
-            start = round(segment.start * 1000)
-            end = min(round(segment.end * 1000), len(pcm) // 32)
-            if prior and start < overlap_ms and segment.words:
-                words = segment.words
-                for cue in prior:
-                    covered = min(overlap_ms, cue.end_ms - offset_ms)
-                    onset = round(words[0].start * 1000)
-                    if not cue.start_ms - offset_ms <= onset < covered:
-                        continue
-                    words = _new_words(words, cue.source_text, covered)
-                    if not words:
-                        break
-                if not words:
-                    continue
-                if len(words) != len(segment.words):
-                    text = "".join(w.word for w in words).strip()
-                    start = round(1000 * words[0].start)
-                covered = min(overlap_ms, prior[-1].end_ms - offset_ms)
-                if end > covered:
-                    start = max(start, covered)
-            if not text or end <= start:
-                continue
-            start += offset_ms
-            end += offset_ms
+        source = _fragments(
+            segments, offset_ms, len(pcm) // BYTES_PER_MS, prior, overlap_ms
+        )
+        if smart and info.language != self.target:
+            source = merge_fragments(source, info.language)
+        for start, end, text in source:
             previous = ""
             if self.context and self._previous:
                 last_end, language, last_text = self._previous
@@ -159,12 +176,24 @@ class Pipeline:
                 self._last_window.append(cue)
             yield cue
 
-    def transcribe(self, path: Path | str) -> Iterator[Cue]:
+    def transcribe(
+        self,
+        path: Path | str,
+        *,
+        smart: bool = False,
+        progress: Callable[[int], None] | None = None,
+    ) -> Iterator[Cue]:
+        """Report the media end time in ms after each window, including silence."""
         from .audio import chunks
 
         self._previous = None
         try:
             for start_ms, pcm in chunks(Path(path)):
-                yield from self.transcribe_pcm(pcm, start_ms)
+                if smart:
+                    yield from self._window(pcm, start_ms, smart=True)
+                else:
+                    yield from self.transcribe_pcm(pcm, start_ms)
+                if progress is not None:
+                    progress(start_ms + len(pcm) // BYTES_PER_MS)
         finally:
             self._previous = None
