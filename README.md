@@ -136,6 +136,31 @@ Live 使用 `voxora_core.vad.SileroVAD()` 检测人声。每个流单独创建�
 
 实时重叠片段采用单次束搜索，避免模糊尾音触发多次随机采样、拖慢后续对白。这个选择也会减少低置信度语音的纠错机会。其余片段保留 faster-whisper 默认的重试策略。
 
+#### 单个 PCM 窗口的推理耗时
+
+每个窗口可传入一个新的 `InferenceTiming`。默认不计时。计时只随迭代推进，不会额外识别或翻译。正常迭代结束后读取完整结果，提前停止只会得到已经执行的部分。
+
+```python
+from voxora_core import InferenceTiming
+
+timing = InferenceTiming()
+for cue in session.transcribe_pcm(pcm, offset_ms, live=True, timing=timing):
+    print(cue.target_text)
+print(timing)
+```
+
+计时使用单调时钟，只记录数值。各耗时字段为浮点毫秒。
+
+| 字段 | 范围 |
+|---|---|
+| `prep_ms` | Core 将 PCM 转成归一化浮点样本 |
+| `asr_setup_ms` | 调用 Whisper 的 `transcribe`，直到返回片段迭代器与音频信息 |
+| `asr_decode_ms` | 逐次取出 Whisper 片段的累计耗时，含确认迭代结束的最后一次调用 |
+| `mt_ms` | 实际调用翻译的累计耗时 |
+| `mt_calls` | 翻译调用次数，含失败的尝试。同语种直出时翻译耗时和次数均为零 |
+
+这些数值不含实时采集、等待断句、排队、字幕后处理、调用方消费间隔或浮窗绘制。评估观看延迟时还要记录实际句尾和显示时刻。
+
 #### 在 Apple Silicon 上对照 CPU 与 MPS
 
 比较时请用相同的模型、音频与源语言。可以去掉 `--context` 单独评估上下文的影响。

@@ -1,13 +1,40 @@
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic_ns
 
 from .audio import BYTES_PER_MS
 from .segmentation import Fragment, merge_fragments
 from .subtitles import Cue
 from .translation import LANGUAGES, target_name, translate_text
 
-__all__ = ["LANGUAGES", "Pipeline"]
+__all__ = ["LANGUAGES", "InferenceTiming", "Pipeline"]
+
+
+@dataclass(slots=True)
+class InferenceTiming:
+    """Accumulated Core processing times for one PCM window, without cue text."""
+
+    prep_ms: float = 0.0
+    asr_setup_ms: float = 0.0
+    asr_decode_ms: float = 0.0
+    mt_ms: float = 0.0
+    mt_calls: int = 0
+
+
+def _timed_segments(segments, timing: InferenceTiming):
+    """Measure Whisper's lazy work, including the final next() but never a yield."""
+    stream = iter(segments)
+    while True:
+        begin = monotonic_ns()
+        try:
+            segment = next(stream)
+        except StopIteration:
+            return
+        finally:
+            timing.asr_decode_ms += (monotonic_ns() - begin) / 1_000_000
+        yield segment
 
 
 def _new_words(words, previous: str, overlap_ms: int):
@@ -116,17 +143,33 @@ class Pipeline:
         )
 
     def transcribe_pcm(
-        self, pcm: bytes, offset_ms: int = 0, *, live: bool = False, overlap_ms: int = 0
+        self,
+        pcm: bytes,
+        offset_ms: int = 0,
+        *,
+        live: bool = False,
+        overlap_ms: int = 0,
+        timing: InferenceTiming | None = None,
     ) -> Iterator[Cue]:
         """Translate mono 16 kHz PCM16-LE. Live windows have already passed VAD.
 
         overlap_ms is audio shared with the preceding input, not a time span
         to discard. Recovered words in that region can still be new.
+        Supply a fresh timing object and consume the iterator for complete totals.
         """
-        return self._window(pcm, offset_ms, live=live, overlap_ms=overlap_ms)
+        return self._window(
+            pcm, offset_ms, live=live, overlap_ms=overlap_ms, timing=timing
+        )
 
     def _window(
-        self, pcm: bytes, offset_ms: int, *, live=False, overlap_ms=0, smart=False
+        self,
+        pcm: bytes,
+        offset_ms: int,
+        *,
+        live=False,
+        overlap_ms=0,
+        smart=False,
+        timing: InferenceTiming | None = None,
     ) -> Iterator[Cue]:
         if offset_ms < 0 or len(pcm) % 2:
             raise ValueError("expected a non-negative offset and whole PCM16 samples")
@@ -136,19 +179,29 @@ class Pipeline:
             return
         import numpy as np
 
+        begin = monotonic_ns() if timing is not None else 0
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
-        segments, info = self.asr.transcribe(
-            samples,
-            language=self.source,
-            beam_size=3,
-            vad_filter=not live,
-            word_timestamps=bool(overlap_ms),
-            # Avoid repeated sampling of a low-confidence fragment after a cut.
-            # Other windows keep faster-whisper's normal fallback policy.
-            **({"temperature": 0.0} if overlap_ms else {}),
-            vad_parameters={"min_silence_duration_ms": 450, "speech_pad_ms": 160},
-            condition_on_previous_text=False,
-        )
+        if timing is not None:
+            timing.prep_ms += (monotonic_ns() - begin) / 1_000_000
+            begin = monotonic_ns()
+        try:
+            segments, info = self.asr.transcribe(
+                samples,
+                language=self.source,
+                beam_size=3,
+                vad_filter=not live,
+                word_timestamps=bool(overlap_ms),
+                # Avoid repeated sampling of a low-confidence fragment after a cut.
+                # Other windows keep faster-whisper's normal fallback policy.
+                **({"temperature": 0.0} if overlap_ms else {}),
+                vad_parameters={"min_silence_duration_ms": 450, "speech_pad_ms": 160},
+                condition_on_previous_text=False,
+            )
+        finally:
+            if timing is not None:
+                timing.asr_setup_ms += (monotonic_ns() - begin) / 1_000_000
+        if timing is not None:
+            segments = _timed_segments(segments, timing)
         prior = []
         if overlap_ms and self._previous and self._previous[1] == info.language:
             prior = self._last_window
@@ -164,11 +217,16 @@ class Pipeline:
                 last_end, language, last_text = self._previous
                 if language == info.language and 0 <= start - last_end <= 2500:
                     previous = last_text
-            translated = (
-                text
-                if info.language == self.target
-                else self.translate_text(text, previous)
-            )
+            if info.language == self.target:
+                translated = text
+            else:
+                begin = monotonic_ns() if timing is not None else 0
+                try:
+                    translated = self.translate_text(text, previous)
+                finally:
+                    if timing is not None:
+                        timing.mt_ms += (monotonic_ns() - begin) / 1_000_000
+                        timing.mt_calls += 1
             if self.context or live:
                 self._previous = (end, info.language, text)
             cue = Cue(start, end, text, translated)
