@@ -1,15 +1,16 @@
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic_ns
+from typing import Self
 
 from .audio import BYTES_PER_MS
 from .segmentation import Fragment, merge_fragments
 from .subtitles import Cue
 from .translation import LANGUAGES, target_name, translate_text
 
-__all__ = ["LANGUAGES", "InferenceTiming", "Pipeline"]
+__all__ = ["LANGUAGES", "InferenceTiming", "LiveRecognition", "Pipeline"]
 
 
 @dataclass(slots=True)
@@ -21,6 +22,14 @@ class InferenceTiming:
     asr_decode_ms: float = 0.0
     mt_ms: float = 0.0
     mt_calls: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LiveRecognition:
+    """An uncommitted window in media time, with no model or audio references."""
+
+    language: str
+    fragments: tuple[Fragment, ...]
 
 
 def _timed_segments(segments, timing: InferenceTiming):
@@ -118,20 +127,36 @@ class Pipeline:
 
         # Silero VAD uses ONNX Runtime. Keep its usage telemetry disabled locally.
         onnxruntime.disable_telemetry_events()
-        self.source = None if source == "auto" else source
-        self.target = target
-        self.context = context
-        self._previous = None
-        self._last_window: list[Cue] = []
-        self.asr = WhisperModel(
+        recognizer = WhisperModel(
             str(asr),
             device=asr_device,
             local_files_only=True,
             compute_type="int8" if asr_device == "cpu" else "float16",
         )
-        self.mt = Llama(
+        translator = Llama(
             model_path=str(mt), n_gpu_layers=mt_gpu_layers, n_ctx=2048, verbose=False
         )
+
+        self._initialize(recognizer, translator, source, target, context)
+
+    @classmethod
+    def from_engines(
+        cls, asr, mt, *, source="auto", target="zh", context=False
+    ) -> Self:
+        """Start a fresh session using caller-owned, already loaded local engines."""
+        target_name(target)
+        session = cls.__new__(cls)
+        session._initialize(asr, mt, source, target, context)
+        return session
+
+    def _initialize(self, asr, mt, source, target, context):
+        self.asr = asr
+        self.mt = mt
+        self.source = None if source == "auto" else source
+        self.target = target
+        self.context = context
+        self._previous = None
+        self._last_window: list[Cue] = []
 
     def translate_text(self, text: str, previous: str = "") -> str:
         return translate_text(
@@ -161,6 +186,28 @@ class Pipeline:
             pcm, offset_ms, live=live, overlap_ms=overlap_ms, timing=timing
         )
 
+    def recognize_live(
+        self,
+        pcm: bytes,
+        offset_ms: int = 0,
+        *,
+        overlap_ms: int = 0,
+        timing: InferenceTiming | None = None,
+    ) -> LiveRecognition:
+        """Decode a candidate against the latest committed window without advancing it."""
+        language, fragments = self._recognize(
+            pcm, offset_ms, live=True, overlap_ms=overlap_ms, timing=timing
+        )
+        return LiveRecognition(language, tuple(fragments))
+
+    def commit_live(
+        self, recognition: LiveRecognition, *, timing: InferenceTiming | None = None
+    ) -> Iterator[Cue]:
+        """Consume once in order. Discard alternatives before committing the next window."""
+        return self._emit(
+            recognition.language, recognition.fragments, live=True, timing=timing
+        )
+
     def _window(
         self,
         pcm: bytes,
@@ -171,12 +218,29 @@ class Pipeline:
         smart=False,
         timing: InferenceTiming | None = None,
     ) -> Iterator[Cue]:
+        language, fragments = self._recognize(
+            pcm, offset_ms, live=live, overlap_ms=overlap_ms, timing=timing
+        )
+        if smart and language != self.target:
+            fragments = merge_fragments(fragments, language)
+        yield from self._emit(language, fragments, live=live, timing=timing)
+
+    def _recognize(
+        self,
+        pcm: bytes,
+        offset_ms: int,
+        *,
+        live: bool,
+        overlap_ms: int,
+        timing: InferenceTiming | None,
+    ) -> tuple[str, Iterator[Fragment]]:
         if offset_ms < 0 or len(pcm) % 2:
             raise ValueError("expected a non-negative offset and whole PCM16 samples")
         if not 0 <= overlap_ms <= len(pcm) // BYTES_PER_MS or (overlap_ms and not live):
             raise ValueError("overlap must be inside a live PCM window")
         if not pcm:
-            return
+            # No window to commit. A decoded silent window still has a language.
+            return "", iter(())
         import numpy as np
 
         begin = monotonic_ns() if timing is not None else 0
@@ -205,19 +269,28 @@ class Pipeline:
         prior = []
         if overlap_ms and self._previous and self._previous[1] == info.language:
             prior = self._last_window
-        self._last_window = []
-        source = _fragments(
+        return info.language, _fragments(
             segments, offset_ms, len(pcm) // BYTES_PER_MS, prior, overlap_ms
         )
-        if smart and info.language != self.target:
-            source = merge_fragments(source, info.language)
+
+    def _emit(
+        self,
+        language: str,
+        source: Iterable[Fragment],
+        *,
+        live: bool,
+        timing: InferenceTiming | None,
+    ) -> Iterator[Cue]:
+        if not language:
+            return
+        self._last_window = []
         for start, end, text in source:
             previous = ""
             if self.context and self._previous:
-                last_end, language, last_text = self._previous
-                if language == info.language and 0 <= start - last_end <= 2500:
+                last_end, last_language, last_text = self._previous
+                if last_language == language and 0 <= start - last_end <= 2500:
                     previous = last_text
-            if info.language == self.target:
+            if language == self.target:
                 translated = text
             else:
                 begin = monotonic_ns() if timing is not None else 0
@@ -228,7 +301,7 @@ class Pipeline:
                         timing.mt_ms += (monotonic_ns() - begin) / 1_000_000
                         timing.mt_calls += 1
             if self.context or live:
-                self._previous = (end, info.language, text)
+                self._previous = (end, language, text)
             cue = Cue(start, end, text, translated)
             if live:
                 self._last_window.append(cue)

@@ -136,6 +136,24 @@ Live 使用 `voxora_core.vad.SileroVAD()` 检测人声。每个流单独创建�
 
 实时重叠片段采用单次束搜索，避免模糊尾音触发多次随机采样、拖慢后续对白。这个选择也会减少低置信度语音的纠错机会。其余片段保留 faster-whisper 默认的重试策略。
 
+#### 提前识别，确认后再翻译
+
+等待停顿时可以调用 `recognize_live`，在当前已确认的上下文上完成一次识别和跨段去重。返回的 `LiveRecognition` 包含语种及不可变的 `(开始毫秒, 结束毫秒, 原文)` 片段序列。此时没有执行翻译，也没有更新已提交的字幕历史。若说话人继续说，直接丢弃候选并用完整音频重新识别。
+
+```python
+from voxora_core import InferenceTiming
+
+timing = InferenceTiming()
+candidate = session.recognize_live(pcm, offset_ms, overlap_ms=shared_ms, timing=timing)
+# 由调用方确认断句和候选仍然匹配后，再提交一次。
+for cue in session.commit_live(candidate, timing=timing):
+    print(cue.target_text)
+```
+
+同一会话按顺序操作。提交时迭代到结束，再处理下一窗口。每次只提交一个候选，其余基于旧历史产生的候选都应丢弃。候选识别立即执行，等待确认的时间不计入模型耗时。每次试算各用一个计时对象，复用同一候选时将其计时对象传给 `commit_live`。正常的 `transcribe_pcm(..., live=True)` 仍然逐条识别和翻译。
+
+应用若已加载兼容的本地模型，可用 `Pipeline.from_engines(asr, mt, source="ja", target="zh", context=True)` 复用引擎并创建独立的会话历史。识别引擎须提供兼容 faster-whisper 的 `transcribe`，翻译引擎须提供兼容 llama-cpp-python 的 `create_chat_completion`。调用方管理模型生命周期和访问顺序。
+
 #### 单个 PCM 窗口的推理耗时
 
 每个窗口可传入一个新的 `InferenceTiming`。默认不计时。计时只随迭代推进，不会额外识别或翻译。正常迭代结束后读取完整结果，提前停止只会得到已经执行的部分。

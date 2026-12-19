@@ -62,6 +62,18 @@ class TimingTests(TestCase):
         self.assertEqual(self.timing, InferenceTiming(0.25, 1.5, 10.0, 14.0, 2))
         self.session.asr.transcribe.assert_called_once()
 
+    def test_staged_timing_never_counts_time_waiting_for_confirmation(self):
+        candidate = self.session.recognize_live(self.pcm, timing=self.timing)
+        self.assertEqual(self.timing, InferenceTiming(0.25, 1.5, 10.0))
+        self.ns += 2_000_000_000
+        cues = self.session.commit_live(candidate, timing=self.timing)
+        self.session.translate_text.assert_not_called()
+        self.assertEqual(next(cues), Cue(0, 400, "First", "译文"))
+        self.assertEqual(self.timing, InferenceTiming(0.25, 1.5, 10.0, 7.0, 1))
+        self.assertEqual(list(cues), [Cue(400, 1000, "Second", "译文")])
+        self.assertEqual(self.timing, InferenceTiming(0.25, 1.5, 10.0, 14.0, 2))
+        self.session.asr.transcribe.assert_called_once()
+
     def test_same_language_does_not_count_a_translation(self):
         self.session.target = "en"
         cues = list(
