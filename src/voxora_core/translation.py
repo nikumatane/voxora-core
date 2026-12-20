@@ -1,5 +1,7 @@
 """Supported subtitle languages and local text translation, independent of ASR."""
 
+from collections.abc import Callable
+
 # Keys are Whisper codes. Values double as display names and Hy-MT3 prompt names.
 LANGUAGES = {"zh": "简体中文", "en": "英语", "ja": "日语", "ko": "韩语"}
 
@@ -17,14 +19,18 @@ def translate_text(
     source: str | None = "auto",
     target: str = "zh",
     previous: str = "",
+    on_update: Callable[[str], None] | None = None,
 ) -> str:
     """Translate a single cue with an existing chat model and optional source context.
 
     Pass the source code to skip same-language inference. For an unknown source
     or a Whisper-only code, the model infers the language from the text.
+    Updates replace the current cue. Only the return value is final.
     """
     destination = target_name(target)
     if source == target:
+        if on_update is not None:
+            on_update(text)
         return text
 
     # Preserve the existing Chinese-target prompt, including its context markers.
@@ -42,11 +48,29 @@ def translate_text(
         max_tokens=512,
         temperature=0.0,
         repeat_penalty=1.05,
+        **({"stream": True} if on_update is not None else {}),
     )
-    choice = response["choices"][0]
-    if choice["finish_reason"] == "length":
+    if on_update is None:
+        choice = response["choices"][0]
+        finish = choice["finish_reason"]
+        result = choice["message"]["content"]
+    else:
+        finish = None
+        result = ""
+        for chunk in response:
+            choice = chunk["choices"][0]
+            piece = choice["delta"].get("content")
+            if piece:
+                result += piece
+                if piece.strip():
+                    on_update(result.strip())
+            finish = choice["finish_reason"]
+            if finish is not None:
+                break
+        if finish is None:
+            raise RuntimeError("translation stream ended without a finish reason")
+    if finish == "length":
         raise RuntimeError("translation hit the token limit")
-    result = choice["message"]["content"]
     if not result or not result.strip():
         raise RuntimeError("translator returned empty text")
     return result.strip()

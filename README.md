@@ -208,3 +208,9 @@ voxora-core translate sample.mp4 --source en --bilingual -o sample.review.srt
 选一段开头与第 28 秒各有一句话的素材，确认中间静音后字幕仍然对应第二次发声。预览阶段建议同时记录完整耗时和实际播放时的出字时间，避免把批量处理速度当作实时延迟。
 
 要复测不同语言方向的字幕效果，请参考[多语言回归评测](tools/benchmark.md)。
+
+### 实时译文更新
+
+`translate_text(..., on_update=callback)` 和 `Pipeline.commit_live(..., on_update=callback)` 可以用本地模型流式输出。回调接收当前一条字幕的累计译文，每次替换原文案。只将返回值或迭代产出的 Cue 作为完成的字幕。生成中途截断时丢弃未完成的内容。未传回调时仍走整条翻译。
+
+长句中途可用 `pipeline.preview_live(recognition, on_update=callback)` 试译已经收到的音频。请在同一线程依次消费各次识别和翻译。预览会引用已确认的上文，预览内的多条字幕也可互为上下文。它不会更新正式翻译历史或覆盖上次的重叠去重记录。等后续音频到齐后重新识别整窗，并只对最终识别调用一次 `commit_live`。预览可能改写数字和否定词，请在界面标明状态并支持整条替换。

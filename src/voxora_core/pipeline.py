@@ -158,13 +158,20 @@ class Pipeline:
         self._previous = None
         self._last_window: list[Cue] = []
 
-    def translate_text(self, text: str, previous: str = "") -> str:
+    def translate_text(
+        self,
+        text: str,
+        previous: str = "",
+        *,
+        on_update: Callable[[str], None] | None = None,
+    ) -> str:
         return translate_text(
             self.mt,
             text,
             source=getattr(self, "source", None),
             target=self.target,
             previous=previous,
+            on_update=on_update,
         )
 
     def transcribe_pcm(
@@ -201,11 +208,35 @@ class Pipeline:
         return LiveRecognition(language, tuple(fragments))
 
     def commit_live(
-        self, recognition: LiveRecognition, *, timing: InferenceTiming | None = None
+        self,
+        recognition: LiveRecognition,
+        *,
+        timing: InferenceTiming | None = None,
+        on_update: Callable[[str], None] | None = None,
     ) -> Iterator[Cue]:
         """Consume once in order. Discard alternatives before committing the next window."""
         return self._emit(
-            recognition.language, recognition.fragments, live=True, timing=timing
+            recognition.language,
+            recognition.fragments,
+            live=True,
+            timing=timing,
+            on_update=on_update,
+        )
+
+    def preview_live(
+        self,
+        recognition: LiveRecognition,
+        *,
+        on_update: Callable[[str], None] | None = None,
+    ) -> Iterator[Cue]:
+        """Translate an unfinished prefix without changing context or overlap history."""
+        return self._emit(
+            recognition.language,
+            recognition.fragments,
+            live=False,
+            timing=None,
+            on_update=on_update,
+            preview=True,
         )
 
     def _window(
@@ -280,28 +311,40 @@ class Pipeline:
         *,
         live: bool,
         timing: InferenceTiming | None,
+        on_update: Callable[[str], None] | None = None,
+        preview: bool = False,
     ) -> Iterator[Cue]:
         if not language:
             return
-        self._last_window = []
+        if not preview:
+            self._last_window = []
+        prior = self._previous if self.context else None
         for start, end, text in source:
             previous = ""
-            if self.context and self._previous:
-                last_end, last_language, last_text = self._previous
+            if self.context and prior:
+                last_end, last_language, last_text = prior
                 if last_language == language and 0 <= start - last_end <= 2500:
                     previous = last_text
             if language == self.target:
                 translated = text
+                if on_update is not None:
+                    on_update(text)
             else:
                 begin = monotonic_ns() if timing is not None else 0
                 try:
-                    translated = self.translate_text(text, previous)
+                    if on_update is None:
+                        translated = self.translate_text(text, previous)
+                    else:
+                        translated = self.translate_text(
+                            text, previous, on_update=on_update
+                        )
                 finally:
                     if timing is not None:
                         timing.mt_ms += (monotonic_ns() - begin) / 1_000_000
                         timing.mt_calls += 1
-            if self.context or live:
-                self._previous = (end, language, text)
+            prior = (end, language, text)
+            if not preview and (self.context or live):
+                self._previous = prior
             cue = Cue(start, end, text, translated)
             if live:
                 self._last_window.append(cue)
