@@ -214,3 +214,5 @@ voxora-core translate sample.mp4 --source en --bilingual -o sample.review.srt
 `translate_text(..., on_update=callback)` 和 `Pipeline.commit_live(..., on_update=callback)` 可以用本地模型流式输出。回调接收当前一条字幕的累计译文，每次替换原文案。只将返回值或迭代产出的 Cue 作为完成的字幕。生成中途截断时丢弃未完成的内容。未传回调时仍走整条翻译。
 
 长句中途可用 `pipeline.preview_live(recognition, on_update=callback)` 试译已经收到的音频。请在同一线程依次消费各次识别和翻译。预览会引用已确认的上文，预览内的多条字幕也可互为上下文。它不会更新正式翻译历史或覆盖上次的重叠去重记录。等后续音频到齐后重新识别整窗，并只对最终识别调用一次 `commit_live`。预览可能改写数字和否定词，请在界面标明状态并支持整条替换。
+
+试译两次时，可以将同一窗口不同长度音频的两份完整试译传给 `voxora_core.agreement.stable_prefix(earlier, later)`。它返回两者共有的可显示前缀，避开截断的英文单词、韩语词和小数。少于两个字母或数字（含汉字、假名）时返回空串。若返回空串就等下一次正式更新。两次结果一致也可能出错，尤其是语序变化和口头改口，仍需以整窗结果为准。
