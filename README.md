@@ -216,3 +216,5 @@ voxora-core translate sample.mp4 --source en --bilingual -o sample.review.srt
 长句中途可用 `pipeline.preview_live(recognition, on_update=callback)` 试译已经收到的音频。请在同一线程依次消费各次识别和翻译。预览会引用已确认的上文，预览内的多条字幕也可互为上下文。它不会更新正式翻译历史或覆盖上次的重叠去重记录。等后续音频到齐后重新识别整窗，并只对最终识别调用一次 `commit_live`。预览可能改写数字和否定词，请在界面标明状态并支持整条替换。
 
 试译两次时，可以将同一窗口不同长度音频的两份完整试译传给 `voxora_core.agreement.stable_prefix(earlier, later)`。它返回两者共有的可显示前缀，避开截断的英文单词、韩语词和小数。少于两个字母或数字（含汉字、假名）时返回空串。若返回空串就等下一次正式更新。两次结果一致也可能出错，尤其是语序变化和口头改口，仍需以整窗结果为准。
+
+低延迟试验可使用 `adaptive_prefix(earlier, later, source_agrees=..., retry=...)`。先取一致的译文前缀。若译文暂时不一致，但两次原声识别开头一致或长句已经重试，可展示较短的暂定开头。两次音频必须来自同一窗口，后一段包含新到达的语音。调用者要把输出标成草稿，不能存入正式记录。英文缩写保留完整单词，以免把否定词截成肯定。
