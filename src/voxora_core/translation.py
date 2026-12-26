@@ -36,13 +36,21 @@ def translate_text(
     # Preserve the existing Chinese-target prompt, including its context markers.
     origin = LANGUAGES.get(source, "") if source and target != "zh" else ""
     instruction = f"将以下{origin}文本翻译为{destination}"
+    heading = "〖背景信息〗"
+    separator = f"请结合背景信息{instruction}。\n〖待翻译文本〗"
     if previous:
-        prompt = (
-            f"〖背景信息〗\n{previous}\n请结合背景信息{instruction}。"
-            f"\n〖待翻译文本〗\n{text}"
-        )
+        prompt = f"{heading}\n{previous}\n{separator}\n{text}"
     else:
         prompt = f"{instruction}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}"
+    # Hy-MT can echo the context header or return both the translated context
+    # and the requested line. Never remove a marker quoted in the input itself.
+    clean_echo = previous and heading not in text and separator not in text
+
+    def caption(raw: str) -> str:
+        if clean_echo:
+            raw = raw.rpartition(separator)[2].lstrip().removeprefix(heading)
+        return raw.strip()
+
     response = mt.create_chat_completion(
         messages=[{"role": "user", "content": prompt}],
         max_tokens=512,
@@ -63,7 +71,18 @@ def translate_text(
             if piece:
                 result += piece
                 if piece.strip():
-                    on_update(result.strip())
+                    visible = caption(result)
+                    # A separator can span several generated tokens.
+                    line = visible.rsplit("\n", 1)[-1]
+                    if visible and not (
+                        clean_echo
+                        and (
+                            separator.startswith(line)
+                            or separator.split("\n")[0] in visible
+                            or heading.startswith(line)
+                        )
+                    ):
+                        on_update(visible)
             finish = choice["finish_reason"]
             if finish is not None:
                 break
@@ -71,6 +90,7 @@ def translate_text(
             raise RuntimeError("translation stream ended without a finish reason")
     if finish == "length":
         raise RuntimeError("translation hit the token limit")
-    if not result or not result.strip():
+    result = caption(result or "")
+    if not result:
         raise RuntimeError("translator returned empty text")
-    return result.strip()
+    return result

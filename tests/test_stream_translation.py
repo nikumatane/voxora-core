@@ -67,3 +67,29 @@ class StreamTranslation(TestCase):
             translate_text(None, "x", source="zh", on_update=seen.append), "x"
         )
         self.assertEqual(seen, ["x"])
+
+    def test_echoed_context_does_not_expose_instructions_in_incremental_or_final_text(
+        self,
+    ):
+        mt = Mock()
+        marker = "请结合背景信息将以下文本翻译为简体中文。\n〖待翻译文本〗"
+        for echoed in ["〖背景信息〗\n今天", "好的。\n" + marker + "\n今天"]:
+            seen = []
+            mt.create_chat_completion.return_value = stream(*echoed)
+            self.assertEqual(
+                translate_text(mt, "today", previous="good", on_update=seen.append),
+                "今天",
+            )
+            self.assertEqual(seen[-1], "今天")
+            self.assertFalse(any("请结" in t or "〖" in t for t in seen))
+            mt.create_chat_completion.return_value = {
+                "choices": [{"message": {"content": echoed}, "finish_reason": "stop"}]
+            }
+            self.assertEqual(translate_text(mt, "today", previous="good"), "今天")
+        mt.create_chat_completion.return_value = stream("〖背景信息〗")
+        self.assertEqual(
+            translate_text(
+                mt, "read 〖背景信息〗", previous="good", on_update=lambda _: None
+            ),
+            "〖背景信息〗",
+        )
