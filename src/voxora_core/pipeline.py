@@ -46,6 +46,15 @@ def _timed_segments(segments, timing: InferenceTiming):
         yield segment
 
 
+def _month_boundary(previous: str, text: str) -> tuple[str, str]:
+    """Restore a split Nov/Dec after an explicit year in Japanese or Chinese."""
+    if (re.search(r"年の?十$", previous) and re.match(r"[一二]月", text)) or (
+        re.search(r"年の?[1１]$", previous) and re.match(r"[12１２]月", text)
+    ):
+        return previous[:-1], previous[-1] + text
+    return previous, text
+
+
 def _new_words(words, previous: str, overlap_ms: int):
     """Trim a matching prefix only while the aligned words occupy reused audio."""
 
@@ -321,10 +330,14 @@ class Pipeline:
         prior = self._previous if self.context else None
         for start, end, text in source:
             previous = ""
+            current = text
             if self.context and prior:
                 last_end, last_language, last_text = prior
                 if last_language == language and 0 <= start - last_end <= 2500:
                     previous = last_text
+                    # Keep the original recognition for alignment and history.
+                    if language in ("ja", "zh") and start - last_end <= 480:
+                        previous, current = _month_boundary(previous, text)
             if language == self.target:
                 translated = text
                 if on_update is not None:
@@ -333,10 +346,10 @@ class Pipeline:
                 begin = monotonic_ns() if timing is not None else 0
                 try:
                     if on_update is None:
-                        translated = self.translate_text(text, previous)
+                        translated = self.translate_text(current, previous)
                     else:
                         translated = self.translate_text(
-                            text, previous, on_update=on_update
+                            current, previous, on_update=on_update
                         )
                 finally:
                     if timing is not None:
