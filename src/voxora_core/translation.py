@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 
+from .glossary import Glossary
+
 # Keys are Whisper codes. Values double as display names and Hy-MT3 prompt names.
 LANGUAGES = {"zh": "简体中文", "en": "英语", "ja": "日语", "ko": "韩语"}
 
@@ -19,6 +21,7 @@ def translate_text(
     source: str | None = "auto",
     target: str = "zh",
     previous: str = "",
+    glossary: Glossary | None = None,
     on_update: Callable[[str], None] | None = None,
 ) -> str:
     """Translate a single cue with an existing chat model and optional source context.
@@ -38,6 +41,8 @@ def translate_text(
     instruction = f"将以下{origin}文本翻译为{destination}"
     heading = "〖背景信息〗"
     separator = f"请结合背景信息{instruction}。\n〖待翻译文本〗"
+    if glossary and (hints := glossary.hints(text)):
+        previous = f"{previous}\n术语：{hints}".lstrip()
     if previous:
         prompt = f"{heading}\n{previous}\n{separator}\n{text}"
     else:

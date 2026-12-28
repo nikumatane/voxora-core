@@ -6,6 +6,7 @@ from time import monotonic_ns
 from typing import Self
 
 from .audio import BYTES_PER_MS
+from .glossary import Glossary
 from .segmentation import Fragment, merge_fragments
 from .subtitles import Cue
 from .translation import LANGUAGES, target_name, translate_text
@@ -117,6 +118,7 @@ class Pipeline:
         asr_device="cpu",
         mt_gpu_layers=-1,
         context=False,
+        glossary: Glossary | None = None,
     ):
         asr, mt = Path(asr), Path(mt)
         for name in ("config.json", "model.bin", "tokenizer.json"):
@@ -146,24 +148,32 @@ class Pipeline:
             model_path=str(mt), n_gpu_layers=mt_gpu_layers, n_ctx=2048, verbose=False
         )
 
-        self._initialize(recognizer, translator, source, target, context)
+        self._initialize(recognizer, translator, source, target, context, glossary)
 
     @classmethod
     def from_engines(
-        cls, asr, mt, *, source="auto", target="zh", context=False
+        cls,
+        asr,
+        mt,
+        *,
+        source="auto",
+        target="zh",
+        context=False,
+        glossary: Glossary | None = None,
     ) -> Self:
         """Start a fresh session using caller-owned, already loaded local engines."""
         target_name(target)
         session = cls.__new__(cls)
-        session._initialize(asr, mt, source, target, context)
+        session._initialize(asr, mt, source, target, context, glossary)
         return session
 
-    def _initialize(self, asr, mt, source, target, context):
+    def _initialize(self, asr, mt, source, target, context, glossary):
         self.asr = asr
         self.mt = mt
         self.source = None if source == "auto" else source
         self.target = target
         self.context = context
+        self.glossary = glossary
         self._previous = None
         self._last_window: list[Cue] = []
 
@@ -180,6 +190,7 @@ class Pipeline:
             source=getattr(self, "source", None),
             target=self.target,
             previous=previous,
+            glossary=getattr(self, "glossary", None),
             on_update=on_update,
         )
 
