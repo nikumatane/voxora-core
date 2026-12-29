@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 
+from .dimensions import screen_dimensions
 from .glossary import Glossary
 
 # Keys are Whisper codes. Values double as display names and Hy-MT3 prompt names.
@@ -35,6 +36,9 @@ def translate_text(
         if on_update is not None:
             on_update(text)
         return text
+
+    if source == "en":
+        text = screen_dimensions(text)
 
     # Preserve the existing Chinese-target prompt, including its context markers.
     origin = LANGUAGES.get(source, "") if source and target != "zh" else ""
