@@ -177,6 +177,8 @@ for cue in session.commit_live(candidate, timing=timing):
 
 同一会话按顺序操作。提交时迭代到结束，再处理下一窗口。每次只提交一个候选，其余基于旧历史产生的候选都应丢弃。候选识别立即执行，等待确认的时间不计入模型耗时。每次试算各用一个计时对象，复用同一候选时将其计时对象传给 `commit_live`。正常的 `transcribe_pcm(..., live=True)` 仍然逐条识别和翻译。
 
+对于只用来预览的短语，可以使用 `Pipeline.recognize_live(..., draft=True)`。它将 Whisper 限制为单路径解码、单次采样，最多生成 48 个新 token，避免残词反复重试而阻塞定稿。这种结果可能不完整，请勿交给 `commit_live`。可能用作正式字幕的预识别需保留默认参数。
+
 应用若已加载兼容的本地模型，可用 `Pipeline.from_engines(asr, mt, source="ja", target="zh", context=True)` 复用引擎并创建独立的会话历史。识别引擎须提供兼容 faster-whisper 的 `transcribe`，翻译引擎须提供兼容 llama-cpp-python 的 `create_chat_completion`。调用方管理模型生命周期和访问顺序。
 
 #### 单个 PCM 窗口的推理耗时

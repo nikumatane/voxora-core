@@ -231,10 +231,15 @@ class Pipeline:
         *,
         overlap_ms: int = 0,
         timing: InferenceTiming | None = None,
+        draft: bool = False,
     ) -> LiveRecognition:
-        """Decode a candidate against the latest committed window without advancing it."""
+        """Decode without advancing the live history.
+
+        Use draft only for a disposable preview of a few seconds of speech.
+        It limits decoding work and can truncate the last fragment.
+        """
         language, fragments = self._recognize(
-            pcm, offset_ms, live=True, overlap_ms=overlap_ms, timing=timing
+            pcm, offset_ms, live=True, overlap_ms=overlap_ms, timing=timing, draft=draft
         )
         return LiveRecognition(language, tuple(fragments))
 
@@ -295,6 +300,7 @@ class Pipeline:
         live: bool,
         overlap_ms: int,
         timing: InferenceTiming | None,
+        draft: bool = False,
     ) -> tuple[str, Iterator[Fragment]]:
         if offset_ms < 0 or len(pcm) % 2:
             raise ValueError("expected a non-negative offset and whole PCM16 samples")
@@ -314,12 +320,13 @@ class Pipeline:
             segments, info = self.asr.transcribe(
                 samples,
                 language=self.source,
-                beam_size=3,
+                beam_size=1 if draft else 3,
                 vad_filter=not live,
                 word_timestamps=bool(overlap_ms),
-                # Avoid repeated sampling of a low-confidence fragment after a cut.
-                # Other windows keep faster-whisper's normal fallback policy.
-                **({"temperature": 0.0} if overlap_ms else {}),
+                # Partial words can trigger several long temperature retries.
+                # Cap only disposable drafts, never a candidate for commit.
+                **({"temperature": 0.0} if overlap_ms or draft else {}),
+                **({"max_new_tokens": 48} if draft else {}),
                 vad_parameters={"min_silence_duration_ms": 450, "speech_pad_ms": 160},
                 condition_on_previous_text=False,
             )

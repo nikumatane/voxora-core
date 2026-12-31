@@ -63,6 +63,20 @@ class LiveRecognitionTests(TestCase):
             self.pipe.translate_text.call_args_list, [call("A", ""), call("B", "A")] * 2
         )
 
+    def test_only_disposable_drafts_limit_decode_work(self):
+        self.window(segment("The first half"), language="en")
+        self.pipe.recognize_live(self.pcm, draft=True)
+        args = self.asr.transcribe.call_args.kwargs
+        self.assertEqual(args["beam_size"], 1)
+        self.assertEqual(args["temperature"], 0.0)
+        self.assertEqual(args["max_new_tokens"], 48)
+        self.assertIsNone(self.pipe._previous)
+        self.pipe.recognize_live(self.pcm)
+        args = self.asr.transcribe.call_args.kwargs
+        self.assertEqual(args["beam_size"], 3)
+        self.assertNotIn("max_new_tokens", args)
+        self.assertNotIn("temperature", args)
+
     def test_parallel_english_openings_do_not_copy_the_previous_ending(self):
         first = "Well, we could choose a train."
         second = "We could choose a boat."
