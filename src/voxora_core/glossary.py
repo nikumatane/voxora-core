@@ -35,7 +35,15 @@ class Glossary:
 
     @classmethod
     def load(cls, path: Path):
-        return cls(json.loads(path.read_text(encoding="utf-8")))
+        def unique(pairs):
+            terms = dict(pairs)
+            if len(terms) != len(pairs):
+                raise ValueError("duplicate glossary term")
+            return terms
+
+        return cls(
+            json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+        )
 
     def hints(self, text: str) -> str:
         # Bound prompt cost and avoid priming the model with unspoken terms.

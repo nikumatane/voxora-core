@@ -1,0 +1,8 @@
+{
+  "token": "词元",
+  "tokenizer": "分词器",
+  "context window": "上下文窗口",
+  "inference": "推理",
+  "access token": "访问令牌",
+  "refresh token": "刷新令牌"
+}

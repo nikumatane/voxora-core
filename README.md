@@ -130,6 +130,14 @@ print(translate_text(mt, "どこですか？", source="ja", target="zh"))
 
 #### 技术字幕与术语表
 
+可以直接用 [AI 英译中示例](examples/ai-en-zh.json) 试译。编辑这个 JSON 文件可以添加产品名、专业用语或网络用语。按领域和翻译方向分开维护，选择匹配当前内容的词表。例如讲大模型时用 `token` → “词元”，讲登录流程时把更具体的 `access token` → “访问令牌”。
+
+```sh
+voxora-core translate talk.mp4 --source en --target zh --glossary examples/ai-en-zh.json
+```
+
+命令沿用已配置的本地模型路径。词表在开始翻译时加载一次，修改后重新启动该任务即可。词表与 `--context` 独立，同语种转写跳过词表。英语词条忽略大小写，可匹配简单的复数词尾 s。完全重复或仅大小写不同的词条都会报错。
+
 给同一翻译方向复用一份本地词表。也可以用 `Glossary.load(Path("terms.json"))` 加载 UTF-8 JSON 对象，或将词表传给 `Pipeline(..., glossary=terms)` 和 `Pipeline.from_engines`。
 
 ```python

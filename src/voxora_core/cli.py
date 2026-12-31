@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
-from . import LANGUAGES, Pipeline, write_srt
+from . import LANGUAGES, Glossary, Pipeline, write_srt
 
 
 def add_model_args(parser: argparse.ArgumentParser):
@@ -26,6 +26,11 @@ def add_model_args(parser: argparse.ArgumentParser):
     )
     parser.add_argument("--target", default="zh", choices=LANGUAGES)
     parser.add_argument(
+        "--glossary",
+        type=Path,
+        help="local UTF-8 JSON mapping source terms to preferred translations",
+    )
+    parser.add_argument(
         "--context",
         action="store_true",
         help="use the preceding source cue as translation context",
@@ -44,6 +49,23 @@ def add_model_args(parser: argparse.ArgumentParser):
     )
 
 
+def load_glossary(args) -> Glossary | None:
+    if args.source == args.target or not getattr(args, "glossary", None):
+        return None
+    try:
+        return Glossary.load(args.glossary)
+    except OSError as exc:
+        raise ValueError(
+            f"无法读取术语表，请检查文件及访问权限。{exc.strerror}"
+        ) from exc
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("术语表需要有效的 UTF-8 JSON 文件。") from exc
+    except ValueError as exc:
+        raise ValueError(
+            "术语表需要 1 至 64 对不重复的原词与译词，每项 1 至 48 个字符。"
+        ) from exc
+
+
 def build_pipeline(args) -> Pipeline:
     if not args.asr or not args.mt:
         raise ValueError("set --asr and --mt or VOXORA_ASR and VOXORA_MT")
@@ -55,6 +77,7 @@ def build_pipeline(args) -> Pipeline:
         asr_device=args.asr_device,
         mt_gpu_layers=args.mt_gpu_layers,
         context=args.context,
+        glossary=load_glossary(args),
     )
 
 
