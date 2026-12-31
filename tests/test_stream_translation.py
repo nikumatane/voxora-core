@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
-from voxora_core import LiveRecognition, Pipeline, translate_text
+from voxora_core import Glossary, LiveRecognition, Pipeline, translate_text
 
 
 def stream(*pieces, finish="stop"):
@@ -15,6 +15,82 @@ def stream(*pieces, finish="stop"):
 
 
 class StreamTranslation(TestCase):
+    def check_echo(self, raw, expected, text="Hello", **options):
+        mt = Mock()
+        mt.create_chat_completion.return_value = {
+            "choices": [{"message": {"content": raw}, "finish_reason": "stop"}]
+        }
+        self.assertEqual(translate_text(mt, text, **options), expected)
+        mt.create_chat_completion.assert_called_once()
+        # Include single-character chunks and chunks spanning marker boundaries.
+        for size in (1, 4, len(raw)):
+            with self.subTest(size=size):
+                mt.reset_mock()
+                mt.create_chat_completion.return_value = stream(
+                    *(raw[i : i + size] for i in range(0, len(raw), size))
+                )
+                seen = []
+                result = translate_text(mt, text, on_update=seen.append, **options)
+                self.assertEqual(result, expected)
+                mt.create_chat_completion.assert_called_once()
+                self.assertEqual(seen[-1], expected)
+                # Old words can appear before there is evidence of an echo.
+                for partial in seen:
+                    self.assertTrue(
+                        expected.startswith(partial) or "上文。".startswith(partial),
+                        partial,
+                    )
+
+    def test_inline_context_echo_uses_the_active_translation_direction(self):
+        for marker in (
+            "结合背景信息，将以下文本翻译为简体中文：",
+            "请结合背景信息,将以下文本翻译为简体中文:",
+            "结合背景信息将以下文本翻译为简体中文：",
+            "〖待翻译文本〗",
+        ):
+            with self.subTest(marker=marker):
+                self.check_echo(
+                    "上文。" + marker + "你好！", "你好！", previous="Prior"
+                )
+        self.check_echo(
+            "上文。结合背景信息，将以下英语文本翻译为日语：こんにちは",
+            "こんにちは",
+            previous="Prior",
+            source="en",
+            target="ja",
+        )
+
+    def test_glossary_echo_without_a_previous_cue(self):
+        glossary = Glossary({"token": "词元", "model": "模型"})
+        hints = "术语：model → 模型；token → 词元"
+        for raw in [
+            hints + "\n模型有词元。",
+            "模型有词元。\n" + hints,
+            hints.removeprefix("术语：") + "\n模型有词元。",
+            "〖背景信息〗\n" + hints + "\n〖待翻译文本〗\n模型有词元。",
+        ]:
+            self.check_echo(
+                raw, "模型有词元。", "The model has tokens.", glossary=glossary
+            )
+
+    def test_ordinary_speech_and_explicit_marker_quotes_survive(self):
+        marker = "结合背景信息，将以下文本翻译为简体中文："
+        for line in (
+            "应结合背景信息来理解。",
+            "结合背景信息，将以下文本翻译为英语：你好！",
+            "术语：模型与词元",
+        ):
+            self.check_echo(line, line, previous="Prior")
+        quote = marker + "你好！"
+        self.check_echo(quote, quote, text="Read " + quote, previous="Prior")
+        self.check_echo(quote, quote)
+        self.check_echo(
+            "术语：token → 词元",
+            "术语：token → 词元",
+            text="Read 术语：token → 词元",
+            glossary=Glossary({"token": "词元"}),
+        )
+
     def test_cumulative_unicode_and_spaces(self):
         mt = Mock()
         mt.create_chat_completion.return_value = stream(" 你", "好", " ", "world ", "")

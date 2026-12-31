@@ -43,21 +43,39 @@ def translate_text(
     # Preserve the existing Chinese-target prompt, including its context markers.
     origin = LANGUAGES.get(source, "") if source and target != "zh" else ""
     instruction = f"将以下{origin}文本翻译为{destination}"
-    heading = "〖背景信息〗"
-    separator = f"请结合背景信息{instruction}。\n〖待翻译文本〗"
-    if glossary and (hints := glossary.hints(text)):
-        previous = f"{previous}\n术语：{hints}".lstrip()
+    hints = glossary.hints(text) if glossary else ""
+    terms = f"术语：{hints}" if hints else ""
+    if terms:
+        previous = f"{previous}\n{terms}".lstrip()
+    separators = metadata = ()
+    pending = ()
     if previous:
-        prompt = f"{heading}\n{previous}\n{separator}\n{text}"
+        heading = "〖背景信息〗"
+        request = f"请结合背景信息{instruction}。"
+        body = "〖待翻译文本〗"
+        prompt = f"{heading}\n{previous}\n{request}\n{body}\n{text}"
+        # Hy-MT sometimes translates the context, then repeats the request
+        # inline. Match the active language pair, never a quoted source marker.
+        inline = (
+            f"结合背景信息{comma}{instruction}{colon}"
+            for comma in ("，", ",", "")
+            for colon in ("：", ":")
+        )
+        separators = tuple(m for m in (request, body, *inline) if m not in text)
+        metadata = tuple(m for m in (heading, terms, hints) if m and m not in text)
+        if on_update is not None:
+            # An echo can start mid-line and span several generated tokens.
+            markers = separators + metadata
+            pending = tuple({m[:i] for m in markers for i in range(1, len(m))})
     else:
         prompt = f"{instruction}，注意只需要输出翻译后的结果，不要额外解释：\n\n{text}"
-    # Hy-MT can echo the context header or return both the translated context
-    # and the requested line. Never remove a marker quoted in the input itself.
-    clean_echo = previous and heading not in text and separator not in text
 
     def caption(raw: str) -> str:
-        if clean_echo:
-            raw = raw.rpartition(separator)[2].lstrip().removeprefix(heading)
+        for marker in separators:
+            raw = raw.rpartition(marker)[2]
+        # The glossary can be copied after the translation as well as before it.
+        for field in metadata:
+            raw = raw.replace(field, "")
         return raw.strip()
 
     response = mt.create_chat_completion(
@@ -81,16 +99,7 @@ def translate_text(
                 result += piece
                 if piece.strip():
                     visible = caption(result)
-                    # A separator can span several generated tokens.
-                    line = visible.rsplit("\n", 1)[-1]
-                    if visible and not (
-                        clean_echo
-                        and (
-                            separator.startswith(line)
-                            or separator.split("\n")[0] in visible
-                            or heading.startswith(line)
-                        )
-                    ):
+                    if visible and not visible.endswith(pending):
                         on_update(visible)
             finish = choice["finish_reason"]
             if finish is not None:
