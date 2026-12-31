@@ -201,16 +201,18 @@ class Pipeline:
         *,
         live: bool = False,
         overlap_ms: int = 0,
+        smart: bool = False,
         timing: InferenceTiming | None = None,
     ) -> Iterator[Cue]:
         """Translate mono 16 kHz PCM16-LE. Live windows have already passed VAD.
 
         overlap_ms is audio shared with the preceding input, not a time span
         to discard. Recovered words in that region can still be new.
+        smart joins related fragments inside this window before translation.
         Supply a fresh timing object and consume the iterator for complete totals.
         """
         return self._window(
-            pcm, offset_ms, live=live, overlap_ms=overlap_ms, timing=timing
+            pcm, offset_ms, live=live, overlap_ms=overlap_ms, smart=smart, timing=timing
         )
 
     def recognize_live(

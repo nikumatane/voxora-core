@@ -122,6 +122,19 @@ class Offline(TestCase):
             len(list(self.pipe.transcribe_pcm(bytes(96000), live=True))), 3
         )
 
+    def test_live_window_can_join_without_touching_questions_or_the_next_turn(self):
+        self.pipe.asr.transcribe.return_value = recognition(
+            "en", "I thought we could", "meet after work.", "Did you?", "Yes."
+        )
+        cues = list(
+            self.pipe.transcribe_pcm(bytes(4 * 32000), 100, live=True, smart=True)
+        )
+        self.assertEqual(
+            cues[0], Cue(100, 2100, "I thought we could meet after work.", "译文")
+        )
+        self.assertEqual([c.source_text for c in cues[1:]], ["Did you?", "Yes."])
+        self.assertEqual(self.pipe._last_window, cues)
+
     def test_auto_detected_same_language_keeps_source_segments(self):
         self.pipe.target = "en"
         cues = list(self.pipe.transcribe("file", smart=True))
