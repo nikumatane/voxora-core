@@ -63,6 +63,30 @@ class LiveRecognitionTests(TestCase):
             self.pipe.translate_text.call_args_list, [call("A", ""), call("B", "A")] * 2
         )
 
+    def test_parallel_english_openings_do_not_copy_the_previous_ending(self):
+        first = "Well, we could choose a train."
+        second = "We could choose a boat."
+        follow = "It seats four."
+        for i, text in enumerate((first, second, follow)):
+            candidate = LiveRecognition("en", ((i * 1000, (i + 1) * 1000, text),))
+            list(self.pipe.commit_live(candidate))
+        self.assertEqual(
+            self.pipe.translate_text.call_args_list,
+            [call(first, ""), call(second, ""), call(follow, second)],
+        )
+        self.assertEqual(self.pipe._last_window[0].source_text, follow)
+
+    def test_two_shared_words_or_partial_word_do_not_block_context(self):
+        prior = "A new computer."
+        text = "A new commute."
+        for i, line in enumerate((prior, text)):
+            list(
+                self.pipe.commit_live(
+                    LiveRecognition("en", ((i * 1000, (i + 1) * 1000, line),))
+                )
+            )
+        self.pipe.translate_text.assert_called_with(text, prior)
+
     def test_decode_failure_does_not_replace_last_confirmed_window(self):
         initial = self.seed()
 

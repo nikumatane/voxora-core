@@ -47,6 +47,15 @@ def _timed_segments(segments, timing: InferenceTiming):
         yield segment
 
 
+def _repeated_opening(previous: str, text: str) -> bool:
+    """Parallel English sentences can make a small translator copy the prior ending."""
+    words = re.findall(r"[a-z0-9']+", text.casefold())
+    if len(words) < 3:
+        return False
+    prior = re.findall(r"[a-z0-9']+", previous.casefold())
+    return any(prior[i : i + 3] == words[:3] for i in range(len(prior) - 2))
+
+
 def _month_boundary(previous: str, text: str) -> tuple[str, str]:
     """Restore a split Nov/Dec after an explicit year in Japanese or Chinese."""
     if (re.search(r"年の?十$", previous) and re.match(r"[一二]月", text)) or (
@@ -348,6 +357,8 @@ class Pipeline:
                 last_end, last_language, last_text = prior
                 if last_language == language and 0 <= start - last_end <= 2500:
                     previous = last_text
+                    if live and language == "en" and _repeated_opening(previous, text):
+                        previous = ""
                     # Keep the original recognition for alignment and history.
                     if language in ("ja", "zh") and start - last_end <= 480:
                         previous, current = _month_boundary(previous, text)
