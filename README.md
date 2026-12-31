@@ -128,6 +128,21 @@ print(translate_text(mt, "どこですか？", source="ja", target="zh"))
 
 纯文本调用不运行 Whisper。未给出源语言时，由翻译模型从原文判断语言。要保证同语种直出，请显式传入相同的 `source` 和 `target`。
 
+#### 技术字幕与术语表
+
+给同一翻译方向复用一份本地词表。也可以用 `Glossary.load(Path("terms.json"))` 加载 UTF-8 JSON 对象，或将词表传给 `Pipeline(..., glossary=terms)` 和 `Pipeline.from_engines`。
+
+```python
+from voxora_core import Glossary, translate_text
+
+terms = Glossary({"memory footprint": "内存占用", "pixel": "像素"})
+print(translate_text(mt, "Check the memory footprint.", source="en", glossary=terms))
+```
+
+一份词表允许 1 至 64 对单行术语，单项最长 48 字符。每条字幕最多把 6 个命中词交给翻译模型，同位置优先匹配较长的词。提示会影响译文，不能保证模型一定采用指定词，也无法恢复识别时漏掉的词。字幕历史不保存提示。
+
+显式指定英语原声后，翻译前会把屏幕尺寸语境下的成对读数（如 `nineteen twenty by ten eighty pixels`）整理为数字。开启上下文时，日语或中文在年份后切开十一月、十二月的读法，可在相邻 480 毫秒内补全下一条的月份。这不会更新上一条已发布的字幕。两项处理都保留原始识别结果，同语种字幕仍原样输出。
+
 #### 实时人声检测和跨段去重
 
 Live 使用 `voxora_core.vad.SileroVAD()` 检测人声。每个流单独创建检测器，每次传入连续 512 个样本（32 毫秒、1024 字节），返回当前帧的人声概率。切换来源后需重建检测器或调用 `reset()`。复用 faster-whisper 1.2.1 自带的 Silero V6 ONNX 权重，运行在 CPU 上，无需另下载模型。重叠的旧音频只用于识别，同一帧只送入检测器一次。
