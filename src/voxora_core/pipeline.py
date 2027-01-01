@@ -140,8 +140,12 @@ class Pipeline:
             raise ValueError(f"unsupported Whisper device: {asr_device}")
         try:
             import onnxruntime
-            from faster_whisper import WhisperModel
             from llama_cpp import Llama
+
+            if asr_device == "mps":
+                from .whisper import LiveWhisper as WhisperModel
+            else:
+                from faster_whisper import WhisperModel
         except ImportError as exc:
             raise RuntimeError(f"install voxora-core[inference]: {exc}") from exc
 
